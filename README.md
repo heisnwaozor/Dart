@@ -56,7 +56,27 @@ npm run build
 npm run preview
 ```
 
----
+## Security & Malware Checks
+
+Every commit and Pull Request is verified with automated malware and supply-chain checks covering obfuscated droppers, reverse shells, Trojan Source bidi characters, credential exfiltration, risky lifecycle hooks, and untrusted registry tarballs:
+
+```bash
+# Run the static malware & supply-chain scan across the repository
+npm run security:check
+
+# Run the malware detection & security unit tests
+npm test
+```
+
+## Contributing
+
+We welcome contributors! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before picking up an issue from the **Backend & Persistent Database** milestone.
+
+Quick workflow summary for contributors:
+1. Claim an issue on GitHub and review its **Complexity**, **Requirements**, and **Definition of Done**.
+2. Create a dedicated feature branch from `main` (for example: `git checkout -b feat/issue-12-post-votes`).
+3. Implement your changes, then run `npm run security:check`, `npm test`, `npm run lint`, and `npm run build`.
+4. Commit and push your branch (`git push -u origin <your-branch-name>`), then open a Pull Request referencing `Closes #<issue-number>`.
 
 ## 📜 License
 
