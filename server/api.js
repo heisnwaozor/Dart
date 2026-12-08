@@ -11,8 +11,11 @@ import {
   getVoteByVoter,
   castVote,
   getDatabaseStats,
-  resetDatabase
+  resetDatabase,
+  getVotingWindowStatus,
+  setVotingWindowStatus
 } from './db.js';
+import { isAuthorizedAdmin } from './votingControl.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -401,6 +404,15 @@ export async function handleApiRequest(req, res) {
   // Cast vote (requires account and recorded wallet)
   if (pathname === '/api/votes' && method === 'POST') {
     try {
+      const votingStatus = getVotingWindowStatus();
+      if (!votingStatus.isOpen) {
+        sendJson(res, 403, {
+          ok: false,
+          code: 'VOTING_CLOSED',
+          error: votingStatus.reason || 'Voting has been closed by hackathon organizers.'
+        });
+        return true;
+      }
       const body = await parseBody(req);
       if (!body.projectId || !body.voterWallet || !body.signature) {
         sendJson(res, 400, {
@@ -424,6 +436,37 @@ export async function handleApiRequest(req, res) {
 
       const vote = castVote(body);
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
+      return true;
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+      return true;
+    }
+  }
+
+  // 4b. Voting window status & admin close/reopen endpoints
+  if (pathname === '/api/voting/status' && method === 'GET') {
+    const status = getVotingWindowStatus();
+    sendJson(res, 200, { ok: true, voting: status });
+    return true;
+  }
+
+  if (pathname === '/api/admin/voting/status' && method === 'POST') {
+    if (!isAuthorizedAdmin(req)) {
+      sendJson(res, 403, { ok: false, error: 'Forbidden: valid admin credentials required.' });
+      return true;
+    }
+    try {
+      const body = await parseBody(req);
+      if (typeof body.isOpen !== 'boolean') {
+        sendJson(res, 400, { ok: false, error: 'Field "isOpen" (boolean) is required.' });
+        return true;
+      }
+      const status = setVotingWindowStatus({ isOpen: body.isOpen, reason: body.reason || null });
+      sendJson(res, 200, {
+        ok: true,
+        message: status.isOpen ? 'Voting window reopened' : 'Voting window closed by admin',
+        voting: status
+      });
       return true;
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
