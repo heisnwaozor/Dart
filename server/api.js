@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { logger, createRequestId } from './logger.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -67,9 +68,12 @@ function parseBody(req) {
 }
 
 export async function handleApiRequest(req, res) {
+  const startedAt = Date.now();
+  const requestId = req.headers?.['x-request-id'] || createRequestId();
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname;
   const method = req.method;
+  res.setHeader('X-Request-Id', String(requestId));
 
   // Handle CORS preflight
   if (method === 'OPTIONS') {
@@ -237,11 +241,11 @@ export async function handleApiRequest(req, res) {
             })
           });
         } catch (mailErr) {
-          console.warn('[Email] Resend dispatch notice:', mailErr);
+          logger.warn('auth.email_dispatch_failed', { route: pathname, error: mailErr?.message || 'dispatch_error' });
         }
       }
 
-      console.log(`[Email Verification] Code for ${email} (${name}): ${code}`);
+      logger.info('auth.verification_code_issued', { route: pathname, email });
 
       sendJson(res, 200, {
         ok: true,
@@ -372,6 +376,7 @@ export async function handleApiRequest(req, res) {
       }
 
       const saved = saveProject(body);
+      logger.info('project.submitted', { requestId, route: pathname, method, statusCode: 201, latencyMs: Date.now() - startedAt, projectId: saved.id, submitterWallet: body.submittedBy });
       sendJson(res, 201, { ok: true, message: 'Project recorded in database', project: saved });
       return true;
     } catch (err) {
@@ -423,6 +428,7 @@ export async function handleApiRequest(req, res) {
       }
 
       const vote = castVote(body);
+      logger.info('vote.cast', { requestId, route: pathname, method, statusCode: 201, latencyMs: Date.now() - startedAt, projectId: body.projectId, voterWallet: body.voterWallet });
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
       return true;
     } catch (err) {
