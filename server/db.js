@@ -63,6 +63,12 @@ function initSchema(db) {
       tx_hash TEXT NOT NULL,
       voted_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   seedIfEmpty(db);
@@ -628,4 +634,36 @@ export function resetDatabase() {
   `);
   initSchema(db);
   return getDatabaseStats();
+}
+
+export function getVotingWindowStatus() {
+  const db = getDatabase();
+  const row = db.prepare("SELECT value, updated_at FROM settings WHERE key = 'voting_window'").get();
+  if (!row) {
+    return { isOpen: true, reason: null, updatedAt: null };
+  }
+  try {
+    const parsed = JSON.parse(row.value);
+    return {
+      isOpen: parsed.isOpen !== false,
+      reason: parsed.reason || null,
+      updatedAt: row.updated_at || null
+    };
+  } catch {
+    return { isOpen: true, reason: null, updatedAt: row.updated_at || null };
+  }
+}
+
+export function setVotingWindowStatus({ isOpen, reason = null }) {
+  const db = getDatabase();
+  const updatedAt = new Date().toISOString();
+  const payload = JSON.stringify({ isOpen: Boolean(isOpen), reason: reason || null });
+  db.prepare(`
+    INSERT INTO settings (key, value, updated_at)
+    VALUES ('voting_window', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      value = excluded.value,
+      updated_at = excluded.updated_at
+  `).run(payload, updatedAt);
+  return getVotingWindowStatus();
 }
