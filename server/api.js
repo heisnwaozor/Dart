@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { sendAuditExportResponse } from './auditExport.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -429,6 +430,13 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 500, { ok: false, error: err.message });
       return true;
     }
+  }
+
+  // 4b. Canonical Audit Export endpoint (GET /audit/export & /api/audit/export)
+  if ((pathname === '/api/audit/export' || pathname === '/audit/export') && method === 'GET') {
+    const votes = getAllVotes();
+    sendAuditExportResponse(res, votes);
+    return true;
   }
 
   // 5. Database reset endpoint
