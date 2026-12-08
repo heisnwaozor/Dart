@@ -17,6 +17,7 @@ interface SubmitProjectModalProps {
   onClose: () => void;
   onOpenAuth: () => void;
   onSuccess: (project: Project) => void;
+  isBackendDegraded?: boolean;
 }
 
 export const SubmitProjectModal: React.FC<SubmitProjectModalProps> = ({
@@ -24,6 +25,7 @@ export const SubmitProjectModal: React.FC<SubmitProjectModalProps> = ({
   onClose,
   onOpenAuth,
   onSuccess,
+  isBackendDegraded = false,
 }) => {
   const [name, setName] = useState('');
   const [tagline, setTagline] = useState('');
@@ -38,6 +40,9 @@ export const SubmitProjectModal: React.FC<SubmitProjectModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBackendDegraded) {
+      return;
+    }
     if (!currentUser) {
       onOpenAuth();
       return;

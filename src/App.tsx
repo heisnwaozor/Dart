@@ -18,6 +18,8 @@ import { ThemeProvider } from './context/ThemeContext';
 import { PollarProvider } from '@pollar/react';
 import { DartLogo } from './components/DartLogo';
 import { CursorFollower } from './components/CursorFollower';
+import { BackendStatusBanner } from './components/BackendStatusBanner';
+import { backendHealthMonitor, BackendHealthSnapshot } from './lib/backendHealth';
 import { ShieldCheck, RotateCcw, ExternalLink } from 'lucide-react';
 
 const MainApp: React.FC = () => {
@@ -33,6 +35,7 @@ const MainApp: React.FC = () => {
   const [isSubmitOpen, setIsSubmitOpen] = useState(false);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
+  const [backendHealth, setBackendHealth] = useState<BackendHealthSnapshot>(() => backendHealthMonitor.getSnapshot());
   const [authConfig, setAuthConfig] = useState<{
     isOpen: boolean;
     initialTab?: 'signup' | 'signin' | 'presets';
@@ -48,8 +51,11 @@ const MainApp: React.FC = () => {
 
   // Initial database sync and event listeners
   useEffect(() => {
-    // Initial sync with SQLite backend database
+    // Initial sync with SQLite backend database & connectivity monitor
     PollarClientService.syncWithDatabase();
+    const unsubHealth = backendHealthMonitor.subscribe(setBackendHealth);
+    void backendHealthMonitor.checkNow();
+    backendHealthMonitor.startPolling(30000);
 
     const handleDataChange = () => {
       setProjects(PollarClientService.getProjects());
@@ -65,6 +71,8 @@ const MainApp: React.FC = () => {
     window.addEventListener('pollar_auth_changed', handleAuthChange);
 
     return () => {
+      unsubHealth();
+      backendHealthMonitor.stopPolling();
       window.removeEventListener('pollar_data_changed', handleDataChange);
       window.removeEventListener('pollar_auth_changed', handleAuthChange);
     };
@@ -128,6 +136,16 @@ const MainApp: React.FC = () => {
         onCheckMyVote={() => setIsReceiptOpen(true)}
       />
 
+      <BackendStatusBanner
+        health={backendHealth}
+        onRetry={async () => {
+          const snap = await backendHealthMonitor.checkNow();
+          if (snap.status === 'online') {
+            await PollarClientService.syncWithDatabase();
+          }
+        }}
+      />
+
       {/* Main Content View */}
       <main className="flex-1">
         
@@ -147,6 +165,7 @@ const MainApp: React.FC = () => {
         {currentView === 'builder' && (
           <BuilderPortal
             currentUser={currentUser}
+            isBackendDegraded={backendHealth.status === 'degraded'}
             onBackToPortal={() => setCurrentView('portal')}
             onViewInVotingArena={() => {
               setCurrentView('voting');

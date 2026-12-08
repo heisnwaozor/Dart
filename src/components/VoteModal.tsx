@@ -26,6 +26,7 @@ interface VoteModalProps {
   onSuccess: () => void;
   onViewLeaderboard?: () => void;
   onViewReceipt?: () => void;
+  isBackendDegraded?: boolean;
 }
 
 export const VoteModal: React.FC<VoteModalProps> = ({
@@ -37,6 +38,7 @@ export const VoteModal: React.FC<VoteModalProps> = ({
   onSuccess,
   onViewLeaderboard,
   onViewReceipt,
+  isBackendDegraded = false,
 }) => {
   const [step, setStep] = useState<'review' | 'signing' | 'confirmed'>('review');
   const [structuredMessage, setStructuredMessage] = useState('');
@@ -59,6 +61,10 @@ export const VoteModal: React.FC<VoteModalProps> = ({
   if (!project) return null;
 
   const handleSign = async () => {
+    if (isBackendDegraded) {
+      setErrorMsg('Voting is temporarily paused while the backend is in maintenance/degraded mode. Please retry shortly.');
+      return;
+    }
     if (!currentUser) {
       onOpenAuth();
       return;
