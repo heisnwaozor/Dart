@@ -45,7 +45,10 @@ function initSchema(db) {
       cover_image TEXT NOT NULL,
       tags TEXT NOT NULL,
       submitted_at TEXT NOT NULL,
-      public_votes_count INTEGER DEFAULT 0
+      public_votes_count INTEGER DEFAULT 0,
+      is_hidden INTEGER DEFAULT 0,
+      moderation_reason TEXT,
+      moderated_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS votes (
@@ -405,9 +408,12 @@ export function saveUser(user) {
 }
 
 // Project CRUD operations
-export function getAllProjects() {
+export function getAllProjects({ includeHidden = false } = {}) {
   const db = getDatabase();
-  const rows = db.prepare('SELECT * FROM projects ORDER BY public_votes_count DESC').all();
+  const query = includeHidden
+    ? 'SELECT * FROM projects ORDER BY public_votes_count DESC'
+    : 'SELECT * FROM projects WHERE COALESCE(is_hidden, 0) = 0 ORDER BY public_votes_count DESC';
+  const rows = db.prepare(query).all();
   return rows.map(r => ({
     id: r.id,
     hackathonId: r.hackathon_id,
@@ -425,7 +431,10 @@ export function getAllProjects() {
     coverImage: r.cover_image,
     tags: JSON.parse(r.tags || '[]'),
     submittedAt: r.submitted_at,
-    publicVotesCount: Number(r.public_votes_count || 0)
+    publicVotesCount: Number(r.public_votes_count || 0),
+    isHidden: Boolean(r.is_hidden),
+    moderationReason: r.moderation_reason || null,
+    moderatedAt: r.moderated_at || null
   }));
 }
 
@@ -450,8 +459,24 @@ export function getProjectById(id) {
     coverImage: r.cover_image,
     tags: JSON.parse(r.tags || '[]'),
     submittedAt: r.submitted_at,
-    publicVotesCount: Number(r.public_votes_count || 0)
+    publicVotesCount: Number(r.public_votes_count || 0),
+    isHidden: Boolean(r.is_hidden),
+    moderationReason: r.moderation_reason || null,
+    moderatedAt: r.moderated_at || null
   };
+}
+
+export function moderateProject(projectId, { isHidden, reason = null }) {
+  const db = getDatabase();
+  const existing = getProjectById(projectId);
+  if (!existing) return null;
+  const moderatedAt = new Date().toISOString();
+  db.prepare(`
+    UPDATE projects
+    SET is_hidden = ?, moderation_reason = ?, moderated_at = ?
+    WHERE id = ?
+  `).run(isHidden ? 1 : 0, isHidden ? reason : null, moderatedAt, projectId);
+  return getProjectById(projectId);
 }
 
 export function saveProject(proj) {
