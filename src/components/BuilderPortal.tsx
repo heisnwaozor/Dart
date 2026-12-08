@@ -23,6 +23,7 @@ interface BuilderPortalProps {
   onBackToPortal: () => void;
   onViewInVotingArena: () => void;
   onOpenAuth: () => void;
+  isBackendDegraded?: boolean;
 }
 
 export const BuilderPortal: React.FC<BuilderPortalProps> = ({
@@ -30,6 +31,7 @@ export const BuilderPortal: React.FC<BuilderPortalProps> = ({
   onBackToPortal,
   onViewInVotingArena,
   onOpenAuth,
+  isBackendDegraded = false,
 }) => {
   const [name, setName] = useState('');
   const [tagline, setTagline] = useState('');
@@ -57,6 +59,11 @@ export const BuilderPortal: React.FC<BuilderPortalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    if (isBackendDegraded) {
+      setErrorMsg('Project submissions are temporarily disabled while the backend is unavailable. Cached browsing remains active.');
+      return;
+    }
 
     if (!name.trim() || !tagline.trim() || !description.trim() || !repoUrl.trim() || !teamName.trim()) {
       setErrorMsg('Please complete all required fields (Name, Tagline, Description, Repo, and Team).');
