@@ -2,6 +2,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { handleApiRequest } from './server/api.js';
+import { defaultErrorMonitor, withErrorBoundary } from './server/error-monitor.js';
+
+const safeHandleApiRequest = withErrorBoundary(handleApiRequest, defaultErrorMonitor);
 
 const PORT = process.env.PORT || 5173;
 const DIST_DIR = path.join(process.cwd(), 'dist');
@@ -21,7 +24,7 @@ const MIME_TYPES = {
 const server = http.createServer(async (req, res) => {
   // Try API routes first
   if (req.url && req.url.startsWith('/api/')) {
-    const handled = await handleApiRequest(req, res);
+    const handled = await safeHandleApiRequest(req, res);
     if (handled) return;
   }
 
