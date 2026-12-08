@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { defaultMilestoneDispatcher } from './webhooks.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -423,6 +424,13 @@ export async function handleApiRequest(req, res) {
       }
 
       const vote = castVote(body);
+      const updatedProject = getProjectById(body.projectId);
+      if (updatedProject) {
+        defaultMilestoneDispatcher.notifyVoteCastAsync({
+          project: updatedProject,
+          projects: getAllProjects(),
+        });
+      }
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
       return true;
     } catch (err) {
