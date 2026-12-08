@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isModerationAdmin, validateModerationPayload } from './projectModeration.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -7,6 +8,7 @@ import {
   getAllProjects,
   getProjectById,
   saveProject,
+  moderateProject,
   getAllVotes,
   getVoteByVoter,
   castVote,
@@ -373,6 +375,38 @@ export async function handleApiRequest(req, res) {
 
       const saved = saveProject(body);
       sendJson(res, 201, { ok: true, message: 'Project recorded in database', project: saved });
+      return true;
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+      return true;
+    }
+  }
+
+  // Admin project moderation (hide / restore project)
+  const moderateMatch = pathname.match(/^\/api\/admin\/projects\/([^/]+)\/moderate$/);
+  if (moderateMatch && method === 'POST') {
+    if (!isModerationAdmin(req)) {
+      sendJson(res, 403, { ok: false, error: 'Forbidden: admin moderation credentials required.' });
+      return true;
+    }
+    try {
+      const projectId = decodeURIComponent(moderateMatch[1]);
+      const body = await parseBody(req);
+      const check = validateModerationPayload(body);
+      if (!check.valid) {
+        sendJson(res, 400, { ok: false, error: check.error });
+        return true;
+      }
+      const updated = moderateProject(projectId, { isHidden: check.isHidden, reason: check.reason });
+      if (!updated) {
+        sendJson(res, 404, { ok: false, error: 'Project not found' });
+        return true;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        message: check.isHidden ? 'Project hidden from public listings' : 'Project restored to public listings',
+        project: updated
+      });
       return true;
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
