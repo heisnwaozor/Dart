@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { evaluateVoteSwitchCooldown } from './voteCooldown.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -420,6 +421,24 @@ export async function handleApiRequest(req, res) {
           provider: body.voterProvider || 'google',
           role: 'voter'
         });
+      }
+
+      const existingVote = getVoteByVoter(body.voterWallet);
+      const cooldown = evaluateVoteSwitchCooldown({
+        existingVote,
+        nextProjectId: body.projectId
+      });
+      if (!cooldown.allowed) {
+        res.setHeader('Retry-After', String(cooldown.remainingSeconds));
+        sendJson(res, 429, {
+          ok: false,
+          error: cooldown.message,
+          code: 'VOTE_SWITCH_COOLDOWN',
+          remainingSeconds: cooldown.remainingSeconds,
+          cooldownSeconds: cooldown.cooldownSeconds,
+          retryAfterAt: cooldown.retryAfterAt
+        });
+        return true;
       }
 
       const vote = castVote(body);
