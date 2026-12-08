@@ -13,8 +13,29 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import {
+  ERROR_CODES,
+  createErrorEnvelope,
+  sendApiError,
+  createRateLimiter
+} from './errors.js';
+
+export { ERROR_CODES, createErrorEnvelope };
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
+
+export const verificationRateLimiter = createRateLimiter({
+  windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000),
+  maxRequests: Number(process.env.RATE_LIMIT_MAX_REQUESTS || 10)
+});
+
+function getClientKey(req, suffix = '') {
+  const fwd = req.headers?.['x-forwarded-for'];
+  const ip = (Array.isArray(fwd) ? fwd[0] : String(fwd || ''))
+    .split(',')[0]
+    .trim() || req.socket?.remoteAddress || 'local';
+  return suffix ? `${ip}:${suffix}` : ip;
+}
 
 function generateVerificationToken(email, code, expiresAt) {
   const data = `${email.toLowerCase().trim()}:${code.trim()}:${expiresAt}`;
@@ -22,17 +43,25 @@ function generateVerificationToken(email, code, expiresAt) {
   return `${expiresAt}.${hmac}`;
 }
 
-function verifyVerificationToken(email, code, token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return false;
+function inspectVerificationToken(email, code, token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) {
+    return { valid: false, reason: 'invalid' };
+  }
   const [expiresAtStr, hmac] = token.split('.');
   const expiresAt = parseInt(expiresAtStr, 10);
-  if (isNaN(expiresAt) || Date.now() > expiresAt) return false;
+  if (Number.isNaN(expiresAt)) {
+    return { valid: false, reason: 'invalid' };
+  }
+  if (Date.now() > expiresAt) {
+    return { valid: false, reason: 'expired', expiresAt };
+  }
   const data = `${email.toLowerCase().trim()}:${code.trim()}:${expiresAt}`;
   const expectedHmac = crypto.createHmac('sha256', VERIFICATION_SECRET).update(data).digest('hex');
   try {
-    return crypto.timingSafeEqual(Buffer.from(hmac), Buffer.from(expectedHmac));
+    const ok = crypto.timingSafeEqual(Buffer.from(hmac), Buffer.from(expectedHmac));
+    return ok ? { valid: true } : { valid: false, reason: 'invalid' };
   } catch {
-    return false;
+    return { valid: false, reason: 'invalid' };
   }
 }
 
@@ -48,7 +77,7 @@ function sendJson(res, statusCode, data) {
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
-    req.on('data', chunk => {
+    req.on('data', (chunk) => {
       body += chunk;
     });
     req.on('end', () => {
@@ -59,11 +88,32 @@ function parseBody(req) {
       try {
         resolve(JSON.parse(body));
       } catch (err) {
-        reject(err);
+        const jsonErr = new Error('Malformed JSON request body.');
+        jsonErr.code = ERROR_CODES.INVALID_JSON;
+        jsonErr.cause = err;
+        reject(jsonErr);
       }
     });
     req.on('error', reject);
   });
+}
+
+function handleCaughtError(res, err) {
+  if (err && err.code === ERROR_CODES.INVALID_JSON) {
+    sendApiError(
+      res,
+      400,
+      ERROR_CODES.INVALID_JSON,
+      'Invalid JSON payload. Please check your request body formatting.'
+    );
+    return;
+  }
+  sendApiError(
+    res,
+    500,
+    ERROR_CODES.INTERNAL_ERROR,
+    err?.message || 'Internal server error. Please try again later.'
+  );
 }
 
 export async function handleApiRequest(req, res) {
@@ -99,7 +149,13 @@ export async function handleApiRequest(req, res) {
     const identifier = decodeURIComponent(pathname.replace('/api/users/', ''));
     const user = getUserByWallet(identifier) || getUserByEmail(identifier);
     if (!user) {
-      sendJson(res, 404, { ok: false, error: 'User not found in database' });
+      sendApiError(
+        res,
+        404,
+        ERROR_CODES.NOT_FOUND,
+        'User not found. Please check the wallet address or email and try again.',
+        { resource: 'user', identifier }
+      );
       return true;
     }
     sendJson(res, 200, { ok: true, user });
@@ -115,12 +171,24 @@ export async function handleApiRequest(req, res) {
       const clientSecret = process.env.GITHUB_CLIENT_SECRET || process.env.VITE_GITHUB_CLIENT_SECRET;
 
       if (!code) {
-        sendJson(res, 400, { ok: false, error: 'Missing authorization code' });
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Missing GitHub authorization code. Please restart the sign-in flow.',
+          { field: 'code' }
+        );
         return true;
       }
 
       if (!clientSecret) {
-        sendJson(res, 400, { ok: false, error: 'GITHUB_CLIENT_SECRET not configured on server' });
+        sendApiError(
+          res,
+          503,
+          ERROR_CODES.OAUTH_NOT_CONFIGURED,
+          'GitHub OAuth is not configured on this server. Contact the hackathon administrator.',
+          { missingEnv: 'GITHUB_CLIENT_SECRET' }
+        );
         return true;
       }
 
@@ -133,17 +201,20 @@ export async function handleApiRequest(req, res) {
         body: JSON.stringify({
           client_id: clientId,
           client_secret: clientSecret,
-          code: code,
-          redirect_uri: redirect_uri
+          code,
+          redirect_uri
         })
       });
 
       const tokenData = await tokenRes.json();
       if (tokenData.error || !tokenData.access_token) {
-        sendJson(res, 400, {
-          ok: false,
-          error: tokenData.error_description || tokenData.error || 'Failed to exchange token with GitHub'
-        });
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.OAUTH_EXCHANGE_FAILED,
+          tokenData.error_description || 'Could not complete GitHub sign-in. Please try again.',
+          { provider: 'github', providerError: tokenData.error || 'missing_access_token' }
+        );
         return true;
       }
 
@@ -155,7 +226,13 @@ export async function handleApiRequest(req, res) {
       });
 
       if (!userRes.ok) {
-        sendJson(res, 400, { ok: false, error: 'Failed to fetch user profile from GitHub' });
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.OAUTH_EXCHANGE_FAILED,
+          'Could not retrieve your GitHub profile. Please try signing in again.',
+          { provider: 'github', upstreamStatus: userRes.status }
+        );
         return true;
       }
 
@@ -172,10 +249,12 @@ export async function handleApiRequest(req, res) {
           });
           const emails = await emailsRes.json();
           if (Array.isArray(emails)) {
-            const primary = emails.find(e => e.primary) || emails[0];
+            const primary = emails.find((e) => e.primary) || emails[0];
             if (primary) email = primary.email;
           }
-        } catch (e) {}
+        } catch {
+          // Optional fallback when GitHub email scope is unavailable
+        }
       }
 
       sendJson(res, 200, {
@@ -189,7 +268,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      handleCaughtError(res, err);
       return true;
     }
   }
@@ -202,13 +281,31 @@ export async function handleApiRequest(req, res) {
       const name = (body.name || '').trim();
 
       if (!email || !email.includes('@')) {
-        sendJson(res, 400, { ok: false, error: 'Please provide a valid email address.' });
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Please provide a valid email address.',
+          { field: 'email' }
+        );
         return true;
       }
 
-      // Generate 6-digit OTP code
+      const limitResult = verificationRateLimiter.check(getClientKey(req, `verify:${email}`));
+      if (!limitResult.allowed) {
+        res.setHeader('Retry-After', String(limitResult.retryAfterSeconds));
+        sendApiError(
+          res,
+          429,
+          ERROR_CODES.RATE_LIMITED,
+          `Too many verification requests. Please wait ${limitResult.retryAfterSeconds} seconds before requesting another code.`,
+          { retryAfterSeconds: limitResult.retryAfterSeconds, limit: limitResult.limit }
+        );
+        return true;
+      }
+
       const code = Math.floor(100000 + Math.random() * 900000).toString();
-      const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
+      const expiresAt = Date.now() + 10 * 60 * 1000;
       const verificationToken = generateVerificationToken(email, code, expiresAt);
 
       if (process.env.RESEND_API_KEY) {
@@ -251,7 +348,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      handleCaughtError(res, err);
       return true;
     }
   }
@@ -265,16 +362,38 @@ export async function handleApiRequest(req, res) {
       const verificationToken = body.verificationToken;
 
       if (!email || !code) {
-        sendJson(res, 400, { ok: false, error: 'Email and 6-digit code are required.' });
+        const missingFields = [];
+        if (!email) missingFields.push('email');
+        if (!code) missingFields.push('code');
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Email and 6-digit verification code are required.',
+          { missingFields }
+        );
         return true;
       }
 
-      const isValid = verifyVerificationToken(email, code, verificationToken);
-      if (!isValid) {
-        sendJson(res, 400, {
-          ok: false,
-          error: 'Invalid or expired verification code. Please check your email or request a new code.'
-        });
+      const check = inspectVerificationToken(email, code, verificationToken);
+      if (!check.valid) {
+        if (check.reason === 'expired') {
+          sendApiError(
+            res,
+            400,
+            ERROR_CODES.EXPIRED_WINDOW,
+            'Your verification code has expired. Please request a new code.',
+            { expiresAt: check.expiresAt }
+          );
+          return true;
+        }
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.INVALID_VERIFICATION_CODE,
+          'The verification code is invalid. Please double-check the code or request a new one.',
+          { field: 'code' }
+        );
         return true;
       }
 
@@ -285,7 +404,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      handleCaughtError(res, err);
       return true;
     }
   }
@@ -295,11 +414,16 @@ export async function handleApiRequest(req, res) {
     try {
       const body = await parseBody(req);
       if (!body.walletAddress && !body.email && !body.name) {
-        sendJson(res, 400, { ok: false, error: 'Missing required user fields (name, email or wallet)' });
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Please provide at least a name, email address, or Stellar wallet address.',
+          { requiredAnyOf: ['name', 'email', 'walletAddress'] }
+        );
         return true;
       }
 
-      // Generate a mock Stellar address if none provided
       if (!body.walletAddress) {
         const chars = '0123456789ABCDEFGHJKLMNPQRSTUVWXYZ';
         let addr = 'G';
@@ -323,7 +447,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Account recorded in database', user: saved });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      handleCaughtError(res, err);
       return true;
     }
   }
@@ -339,7 +463,13 @@ export async function handleApiRequest(req, res) {
     const id = pathname.replace('/api/projects/', '');
     const project = getProjectById(id);
     if (!project) {
-      sendJson(res, 404, { ok: false, error: 'Project not found' });
+      sendApiError(
+        res,
+        404,
+        ERROR_CODES.NOT_FOUND,
+        'Project not found. It may have been removed or the ID is incorrect.',
+        { resource: 'project', projectId: id }
+      );
       return true;
     }
     sendJson(res, 200, { ok: true, project });
@@ -350,18 +480,20 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/projects' && method === 'POST') {
     try {
       const body = await parseBody(req);
-      if (!body.name || !body.tagline || !body.description || !body.submittedBy) {
-        sendJson(res, 400, {
-          ok: false,
-          error: 'Missing required fields. Project name, tagline, description, and submitter wallet are required.'
-        });
+      const missingFields = ['name', 'tagline', 'description', 'submittedBy'].filter((f) => !body[f]);
+      if (missingFields.length > 0) {
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Missing required project fields. Name, tagline, description, and submitter wallet are required.',
+          { missingFields }
+        );
         return true;
       }
 
-      // Verify that submitter exists in our users database, or auto-record their account
       let user = getUserByWallet(body.submittedBy);
       if (!user) {
-        // Automatically ensure the builder account is recorded in users table
         user = saveUser({
           name: body.teamName || 'Builder Account',
           walletAddress: body.submittedBy,
@@ -375,7 +507,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Project recorded in database', project: saved });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      handleCaughtError(res, err);
       return true;
     }
   }
@@ -390,7 +522,13 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/votes/my-vote' && method === 'GET') {
     const wallet = url.searchParams.get('wallet');
     if (!wallet) {
-      sendJson(res, 400, { ok: false, error: 'Query parameter wallet is required' });
+      sendApiError(
+        res,
+        400,
+        ERROR_CODES.VALIDATION_ERROR,
+        'Query parameter "wallet" is required to look up your vote.',
+        { field: 'wallet' }
+      );
       return true;
     }
     const vote = getVoteByVoter(wallet);
@@ -402,15 +540,68 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/votes' && method === 'POST') {
     try {
       const body = await parseBody(req);
-      if (!body.projectId || !body.voterWallet || !body.signature) {
-        sendJson(res, 400, {
-          ok: false,
-          error: 'Invalid vote payload. Project ID, voter wallet, and cryptographic signature are required.'
-        });
+
+      if (process.env.VOTING_WINDOW_CLOSED === 'true') {
+        sendApiError(
+          res,
+          403,
+          ERROR_CODES.EXPIRED_WINDOW,
+          'The voting window is closed. New votes can no longer be submitted.'
+        );
         return true;
       }
 
-      // Verify voter exists in database or auto-record account
+      const missingFields = ['projectId', 'voterWallet'].filter((f) => !body[f]);
+      if (missingFields.length > 0) {
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.VALIDATION_ERROR,
+          'Invalid vote payload. Project ID and voter wallet are required.',
+          { missingFields }
+        );
+        return true;
+      }
+
+      if (typeof body.signature !== 'string' || body.signature.trim().length < 16) {
+        sendApiError(
+          res,
+          400,
+          ERROR_CODES.INVALID_SIGNATURE,
+          'A valid cryptographic signature is required to cast your vote. Please sign the message with your wallet and try again.',
+          { field: 'signature' }
+        );
+        return true;
+      }
+
+      const targetProject = getProjectById(body.projectId);
+      if (!targetProject) {
+        sendApiError(
+          res,
+          404,
+          ERROR_CODES.NOT_FOUND,
+          'The selected project does not exist.',
+          { resource: 'project', projectId: body.projectId }
+        );
+        return true;
+      }
+
+      const existingVote = getVoteByVoter(body.voterWallet);
+      if (existingVote && !body.allowChangeVote) {
+        sendApiError(
+          res,
+          409,
+          ERROR_CODES.ALREADY_VOTED,
+          'This wallet has already cast a vote in this hackathon.',
+          {
+            voterWallet: body.voterWallet,
+            existingProjectId: existingVote.projectId,
+            votedAt: existingVote.votedAt
+          }
+        );
+        return true;
+      }
+
       let user = getUserByWallet(body.voterWallet);
       if (!user) {
         user = saveUser({
@@ -426,7 +617,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      handleCaughtError(res, err);
       return true;
     }
   }
@@ -435,6 +626,18 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/reset' && method === 'POST') {
     const stats = resetDatabase();
     sendJson(res, 200, { ok: true, message: 'Database reset to initial hackathon seed state', stats });
+    return true;
+  }
+
+  // Fallback for unknown /api/* routes
+  if (pathname.startsWith('/api/')) {
+    sendApiError(
+      res,
+      404,
+      ERROR_CODES.NOT_FOUND,
+      `API endpoint "${method} ${pathname}" was not found.`,
+      { method, pathname }
+    );
     return true;
   }
 

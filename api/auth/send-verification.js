@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import { ERROR_CODES, createErrorEnvelope, createRateLimiter } from '../../server/errors.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
+const rateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 10 });
 
 function generateVerificationToken(email, code, expiresAt) {
   const data = `${email.toLowerCase().trim()}:${code.trim()}:${expiresAt}`;
@@ -18,7 +20,13 @@ export default async function handler(req, res) {
   }
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return res.status(405).json(
+      createErrorEnvelope(
+        ERROR_CODES.METHOD_NOT_ALLOWED,
+        'Only POST requests are supported on this endpoint.',
+        { allowedMethods: ['POST'] }
+      )
+    );
   }
 
   try {
@@ -26,14 +34,39 @@ export default async function handler(req, res) {
     if (typeof body === 'string') {
       try {
         body = JSON.parse(body);
-      } catch (e) {}
+      } catch {
+        return res.status(400).json(
+          createErrorEnvelope(
+            ERROR_CODES.INVALID_JSON,
+            'Invalid JSON payload. Please check your request body formatting.'
+          )
+        );
+      }
     }
 
     const email = (body?.email || '').trim().toLowerCase();
     const name = (body?.name || '').trim();
 
     if (!email || !email.includes('@')) {
-      return res.status(400).json({ ok: false, error: 'Please provide a valid email address.' });
+      return res.status(400).json(
+        createErrorEnvelope(
+          ERROR_CODES.VALIDATION_ERROR,
+          'Please provide a valid email address.',
+          { field: 'email' }
+        )
+      );
+    }
+
+    const limitResult = rateLimiter.check(email);
+    if (!limitResult.allowed) {
+      res.setHeader('Retry-After', String(limitResult.retryAfterSeconds));
+      return res.status(429).json(
+        createErrorEnvelope(
+          ERROR_CODES.RATE_LIMITED,
+          `Too many verification requests. Please wait ${limitResult.retryAfterSeconds} seconds before requesting another code.`,
+          { retryAfterSeconds: limitResult.retryAfterSeconds, limit: limitResult.limit }
+        )
+      );
     }
 
     const code = Math.floor(100000 + Math.random() * 900000).toString();
@@ -70,8 +103,6 @@ export default async function handler(req, res) {
       }
     }
 
-    console.log(`[Email Verification] Code for ${email} (${name}): ${code}`);
-
     return res.status(200).json({
       ok: true,
       message: `Verification code sent to ${email}`,
@@ -79,6 +110,11 @@ export default async function handler(req, res) {
       devCode: code
     });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
+    return res.status(500).json(
+      createErrorEnvelope(
+        ERROR_CODES.INTERNAL_ERROR,
+        err?.message || 'Failed to send verification code.'
+      )
+    );
   }
 }
