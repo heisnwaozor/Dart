@@ -1,0 +1,31 @@
+name: Daily Merkle Root Snapshot
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Generate and verify daily Merkle root checkpoint
+        env:
+          DART_API_URL: ${{ secrets.DART_API_URL }}
+          MERKLE_SNAPSHOT_SECRET: ${{ secrets.MERKLE_SNAPSHOT_SECRET }}
+        run: node scripts/daily-merkle-snapshot.mjs
+
+      - name: Upload daily Merkle snapshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-merkle-snapshot-${{ github.run_id }}
+          path: snapshots/merkle-snapshots.jsonl
+          if-no-files-found: error
