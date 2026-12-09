@@ -20,7 +20,7 @@ const MIME_TYPES = {
 
 const server = http.createServer(async (req, res) => {
   // Try API routes first
-  if (req.url && req.url.startsWith('/api/')) {
+  if (req.url && (req.url.startsWith('/api/') || req.url.startsWith('/audit/'))) {
     const handled = await handleApiRequest(req, res);
     if (handled) return;
   }
