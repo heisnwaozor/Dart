@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { softDeleteProject, excludeArchivedProjects } from './project-delete.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -329,9 +330,22 @@ export async function handleApiRequest(req, res) {
   }
 
   // 3. Projects endpoints
-  if (pathname === '/api/projects' && method === 'GET') {
-    const projects = getAllProjects();
+  if ((pathname === '/api/projects' || pathname === '/projects') && method === 'GET') {
+    const projects = excludeArchivedProjects(getAllProjects());
     sendJson(res, 200, { ok: true, projects });
+    return true;
+  }
+
+  if ((pathname.startsWith('/api/projects/') || pathname.startsWith('/projects/')) && method === 'DELETE') {
+    const id = pathname.startsWith('/api/projects/')
+      ? pathname.slice('/api/projects/'.length)
+      : pathname.slice('/projects/'.length);
+    const result = softDeleteProject(decodeURIComponent(id), req.headers, {
+      findProjectById: getProjectById,
+      findUserByWallet: getUserByWallet,
+      persistProject: saveProject
+    });
+    sendJson(res, result.statusCode, result.body);
     return true;
   }
 
