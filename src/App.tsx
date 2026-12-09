@@ -18,7 +18,8 @@ import { ThemeProvider } from './context/ThemeContext';
 import { PollarProvider } from '@pollar/react';
 import { DartLogo } from './components/DartLogo';
 import { CursorFollower } from './components/CursorFollower';
-import { ShieldCheck, RotateCcw, ExternalLink } from 'lucide-react';
+import { ShieldCheck,
+ ExternalLink } from 'lucide-react';
 
 const MainApp: React.FC = () => {
   const [currentView, setCurrentView] = useState<'portal' | 'voting' | 'builder'>('portal');
@@ -95,12 +96,6 @@ const MainApp: React.FC = () => {
   const liveInspectingProject = inspectingProject
     ? projects.find(p => p.id === inspectingProject.id) || inspectingProject
     : null;
-
-  const handleResetData = () => {
-    if (confirm('Reset hackathon votes and projects back to initial demo seeds?')) {
-      PollarClientService.resetToDefaults();
-    }
-  };
 
   return (
     <div className="min-h-screen dark:bg-[#070A13] bg-[#F8FAFC] dark:text-[#F3F4F6] text-slate-900 flex flex-col selection:bg-blue-600 selection:text-white transition-colors duration-300">
@@ -258,15 +253,6 @@ const MainApp: React.FC = () => {
               <span className="ctrl-roll-label">pollar.xyz</span>
               <ExternalLink className="w-3 h-3" />
             </a>
-            <span className="text-slate-300 dark:text-white/20 select-none">|</span>
-            <button
-              onClick={handleResetData}
-              className="ctrl-roll-button flex items-center space-x-1.5 dark:text-slate-400 text-slate-500 hover:text-amber-500 transition-colors px-2 py-1"
-              title="Reset Hackathon Demo Data"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span className="ctrl-roll-label">Reset Demo</span>
-            </button>
           </div>
         </div>
       </footer>
