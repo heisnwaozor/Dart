@@ -439,7 +439,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 404, { ok: false, error: 'Vote proof not found' });
       return true;
     }
-    const proof = getAuditVoteDetail(voteId);
+    const proof = getAuditVoteDetail(getAllVotes(), voteId);
     if (!proof) {
       sendJson(res, 404, { ok: false, error: `Vote proof '${voteId}' not found` });
       return true;

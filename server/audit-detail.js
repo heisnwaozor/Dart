@@ -1,13 +1,7 @@
-import { getAllVotes } from './db.js';
-
 const STELLAR_G_ADDRESS_RE = /^G[A-Z2-7]{55}$/;
 const HEX_SIG_RE = /^[0-9a-fA-F]{64,256}$/;
 const BASE64_SIG_RE = /^[A-Za-z0-9+/=]{40,256}$/;
 
-/**
- * Server-side SEP-53 vote envelope structural & cryptographic format verification.
- * Validates scheme, Stellar G-address, signed message binding to projectId, and signature encoding.
- */
 export function verifyVoteProofEnvelope(vote) {
   const checks = {
     hasSignedMessage: typeof vote.signedMessage === 'string' && vote.signedMessage.trim().length > 0,
@@ -21,24 +15,14 @@ export function verifyVoteProofEnvelope(vote) {
       (HEX_SIG_RE.test(vote.signature) || BASE64_SIG_RE.test(vote.signature)),
     supportedScheme: ['sep53', 'ed25519', 'stellar-sep53'].includes((vote.scheme || '').toLowerCase())
   };
-
-  const verified = Object.values(checks).every(Boolean);
-  return {
-    verified,
-    scheme: vote.scheme || 'unknown',
-    checks
-  };
+  return { verified: Object.values(checks).every(Boolean), scheme: vote.scheme || 'unknown', checks };
 }
 
-/**
- * Fetches a single vote by voteId and attaches server-side verification status.
- */
-export function getAuditVoteDetail(voteId) {
+export function getAuditVoteDetail(votes, voteId) {
   if (!voteId || typeof voteId !== 'string') return null;
   const trimmed = voteId.trim();
-  const vote = getAllVotes().find((v) => v.id === trimmed);
+  const vote = (Array.isArray(votes) ? votes : []).find((v) => v.id === trimmed);
   if (!vote) return null;
-
   const verification = verifyVoteProofEnvelope(vote);
   return {
     id: vote.id,
