@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { getVotingWindowConfig, evaluateVotingWindow } from './voting-window.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -399,8 +400,24 @@ export async function handleApiRequest(req, res) {
   }
 
   // Cast vote (requires account and recorded wallet)
+  // GET /api/voting-window - Inspect current server UTC voting window status
+  if (pathname === '/api/voting-window' && method === 'GET') {
+    const windowStatus = evaluateVotingWindow(getVotingWindowConfig());
+    return sendJson(res, 200, windowStatus);
+  }
+
   if (pathname === '/api/votes' && method === 'POST') {
     try {
+      const windowCheck = evaluateVotingWindow(getVotingWindowConfig());
+      if (!windowCheck.open) {
+        return sendJson(res, windowCheck.httpStatus, {
+          error: windowCheck.message,
+          code: windowCheck.status,
+          serverTimeUtc: windowCheck.serverTimeUtc,
+          votingStart: windowCheck.votingStart,
+          votingEnd: windowCheck.votingEnd,
+        });
+      }
       const body = await parseBody(req);
       if (!body.projectId || !body.voterWallet || !body.signature) {
         sendJson(res, 400, {
