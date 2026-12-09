@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { resolveCurrentUserVotes } from './votes-me.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -384,6 +385,12 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/votes' && method === 'GET') {
     const votes = getAllVotes();
     sendJson(res, 200, { ok: true, votes });
+    return true;
+  }
+
+  if ((pathname === '/api/votes/me' || pathname === '/votes/me') && method === 'GET') {
+    const result = resolveCurrentUserVotes(req.headers, getVoteByVoter, getAllVotes);
+    sendJson(res, result.statusCode, result.body);
     return true;
   }
 
