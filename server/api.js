@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { defaultRateLimiter, extractClientIp, resolveRateLimitGroup } from './rateLimiter.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -66,6 +67,30 @@ function parseBody(req) {
   });
 }
 
+
+function enforceRateLimit(req, res, pathname, method, wallet) {
+  const routeGroup = resolveRateLimitGroup(pathname, method);
+  if (!routeGroup) return true;
+  const result = defaultRateLimiter.checkRequest({
+    routeGroup,
+    ip: extractClientIp(req),
+    wallet,
+  });
+  res.setHeader('X-RateLimit-Limit', String(result.limit));
+  res.setHeader('X-RateLimit-Remaining', String(result.remaining));
+  res.setHeader('X-RateLimit-Reset', String(result.resetAt));
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(result.retryAfterSeconds));
+    sendJson(res, 429, {
+      ok: false,
+      error: `Too many requests on ${routeGroup} endpoint. Please retry after ${result.retryAfterSeconds}s.`,
+      retryAfter: result.retryAfterSeconds,
+    });
+    return false;
+  }
+  return true;
+}
+
 export async function handleApiRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname;
@@ -110,6 +135,7 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/auth/github' && method === 'POST') {
     try {
       const body = await parseBody(req);
+      if (!enforceRateLimit(req, res, pathname, method, body?.walletAddress || body?.email)) return true;
       const { code, redirect_uri } = body || {};
       const clientId = process.env.VITE_GITHUB_CLIENT_ID || 'Ov23likydacnWhm2cBjL';
       const clientSecret = process.env.GITHUB_CLIENT_SECRET || process.env.VITE_GITHUB_CLIENT_SECRET;
@@ -198,6 +224,7 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/auth/send-verification' && method === 'POST') {
     try {
       const body = await parseBody(req);
+      if (!enforceRateLimit(req, res, pathname, method, body?.walletAddress || body?.email)) return true;
       const email = (body.email || '').trim().toLowerCase();
       const name = (body.name || '').trim();
 
@@ -260,6 +287,7 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/auth/verify-code' && method === 'POST') {
     try {
       const body = await parseBody(req);
+      if (!enforceRateLimit(req, res, pathname, method, body?.walletAddress || body?.email)) return true;
       const email = (body.email || '').trim().toLowerCase();
       const code = (body.code || '').trim();
       const verificationToken = body.verificationToken;
@@ -350,6 +378,7 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/projects' && method === 'POST') {
     try {
       const body = await parseBody(req);
+      if (!enforceRateLimit(req, res, pathname, method, body?.submittedBy)) return true;
       if (!body.name || !body.tagline || !body.description || !body.submittedBy) {
         sendJson(res, 400, {
           ok: false,
@@ -402,6 +431,7 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/votes' && method === 'POST') {
     try {
       const body = await parseBody(req);
+      if (!enforceRateLimit(req, res, pathname, method, body?.voterWallet)) return true;
       if (!body.projectId || !body.voterWallet || !body.signature) {
         sendJson(res, 400, {
           ok: false,
