@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { queryAuditLedger } from './audit-ledger.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -429,6 +430,29 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 500, { ok: false, error: err.message });
       return true;
     }
+  }
+
+  // 4b. Public Audit Trail Ledger (GET /api/audit)
+  if (pathname === '/api/audit' && method === 'GET') {
+    const filters = {
+      project: url.searchParams.get('project') || '',
+      voter: url.searchParams.get('voter') || '',
+      signature: url.searchParams.get('signature') || '',
+      order: url.searchParams.get('order') || 'desc'
+    };
+    const proofs = queryAuditLedger(filters);
+    sendJson(res, 200, {
+      ok: true,
+      count: proofs.length,
+      filters: {
+        project: filters.project || null,
+        voter: filters.voter || null,
+        signature: filters.signature || null,
+        order: filters.order === 'asc' ? 'asc' : 'desc'
+      },
+      proofs
+    });
+    return true;
   }
 
   // 5. Database reset endpoint
