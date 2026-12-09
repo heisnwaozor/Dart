@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { verifySep53Signature } from './sep53.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -399,6 +400,21 @@ export async function handleApiRequest(req, res) {
   }
 
   // Cast vote (requires account and recorded wallet)
+  // POST /api/votes/verify-sep53 - Verify a Stellar SEP-53 signed message
+  if (pathname === '/api/votes/verify-sep53' && method === 'POST') {
+    try {
+      const body = await parseBody(req);
+      const result = verifySep53Signature({
+        publicKey: body.publicKey || body.voterWallet || body.signerAddress,
+        message: body.message || body.signedMessage,
+        signature: body.signature,
+      });
+      return sendJson(res, result.valid ? 200 : 400, result);
+    } catch (err) {
+      return sendJson(res, 400, { valid: false, reason: err.message || 'Invalid request payload' });
+    }
+  }
+
   if (pathname === '/api/votes' && method === 'POST') {
     try {
       const body = await parseBody(req);
