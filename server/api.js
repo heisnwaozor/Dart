@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { MAX_BODY_BYTES, validateProjectPayload, validateVotePayload } from './validation.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -48,7 +49,16 @@ function sendJson(res, statusCode, data) {
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
+    let bytes = 0;
     req.on('data', chunk => {
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > MAX_BODY_BYTES) {
+        const err = new Error(`Request payload exceeds ${MAX_BODY_BYTES} bytes limit`);
+        err.statusCode = 413;
+        reject(err);
+        req.destroy();
+        return;
+      }
       body += chunk;
     });
     req.on('end', () => {
@@ -189,7 +199,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
       return true;
     }
   }
@@ -251,7 +261,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
       return true;
     }
   }
@@ -285,7 +295,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
       return true;
     }
   }
@@ -323,7 +333,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Account recorded in database', user: saved });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
       return true;
     }
   }
@@ -349,14 +359,17 @@ export async function handleApiRequest(req, res) {
   // Submit project (requires account)
   if (pathname === '/api/projects' && method === 'POST') {
     try {
-      const body = await parseBody(req);
-      if (!body.name || !body.tagline || !body.description || !body.submittedBy) {
+      const rawBody = await parseBody(req);
+      const validation = validateProjectPayload(rawBody);
+      if (!validation.valid) {
         sendJson(res, 400, {
           ok: false,
-          error: 'Missing required fields. Project name, tagline, description, and submitter wallet are required.'
+          error: 'Invalid project payload',
+          details: validation.errors
         });
         return true;
       }
+      const body = validation.data;
 
       // Verify that submitter exists in our users database, or auto-record their account
       let user = getUserByWallet(body.submittedBy);
@@ -375,7 +388,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Project recorded in database', project: saved });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
       return true;
     }
   }
@@ -401,14 +414,17 @@ export async function handleApiRequest(req, res) {
   // Cast vote (requires account and recorded wallet)
   if (pathname === '/api/votes' && method === 'POST') {
     try {
-      const body = await parseBody(req);
-      if (!body.projectId || !body.voterWallet || !body.signature) {
+      const rawBody = await parseBody(req);
+      const validation = validateVotePayload(rawBody);
+      if (!validation.valid) {
         sendJson(res, 400, {
           ok: false,
-          error: 'Invalid vote payload. Project ID, voter wallet, and cryptographic signature are required.'
+          error: 'Invalid vote payload',
+          details: validation.errors
         });
         return true;
       }
+      const body = validation.data;
 
       // Verify voter exists in database or auto-record account
       let user = getUserByWallet(body.voterWallet);
@@ -426,7 +442,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendJson(res, err.statusCode || 500, { ok: false, error: err.message });
       return true;
     }
   }
