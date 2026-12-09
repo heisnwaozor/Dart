@@ -1,3 +1,4 @@
+import { DEFAULT_HACKATHON_ID, normalizeHackathonId, validateHackathonInput } from './hackathon-logic.js';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -28,9 +29,22 @@ function initSchema(db) {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS hackathons (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT,
+      voting_opens_at TEXT,
+      voting_closes_at TEXT,
+      status TEXT DEFAULT 'active',
+      created_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO hackathons (id, name, description, status, created_at)
+    VALUES ('hack_stellar_latam_2026', 'Stellar LATAM Hackathon 2026', 'Default concurrent hackathon event', 'active', '2026-01-01T00:00:00.000Z');
+
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
-      hackathon_id TEXT NOT NULL,
+      hackathon_id TEXT NOT NULL DEFAULT 'hack_stellar_latam_2026' REFERENCES hackathons(id),
       name TEXT NOT NULL,
       tagline TEXT NOT NULL,
       description TEXT NOT NULL,
@@ -50,9 +64,10 @@ function initSchema(db) {
 
     CREATE TABLE IF NOT EXISTS votes (
       id TEXT PRIMARY KEY,
-      project_id TEXT NOT NULL,
+      hackathon_id TEXT NOT NULL DEFAULT 'hack_stellar_latam_2026' REFERENCES hackathons(id),
+      project_id TEXT NOT NULL REFERENCES projects(id),
       project_name TEXT NOT NULL,
-      voter_wallet TEXT UNIQUE NOT NULL,
+      voter_wallet TEXT NOT NULL,
       voter_name TEXT NOT NULL,
       voter_avatar TEXT,
       voter_provider TEXT NOT NULL,
@@ -61,7 +76,8 @@ function initSchema(db) {
       signature TEXT NOT NULL,
       scheme TEXT NOT NULL,
       tx_hash TEXT NOT NULL,
-      voted_at TEXT NOT NULL
+      voted_at TEXT NOT NULL,
+      UNIQUE(hackathon_id, voter_wallet)
     );
   `);
 
@@ -505,11 +521,14 @@ export function saveProject(proj) {
 }
 
 // Votes CRUD operations with atomic balance updates
-export function getAllVotes() {
+export function getAllVotes(hackathonId) {
   const db = getDatabase();
-  const rows = db.prepare('SELECT * FROM votes ORDER BY voted_at DESC').all();
+  const rows = hackathonId
+    ? db.prepare('SELECT * FROM votes WHERE hackathon_id = ? ORDER BY voted_at DESC').all(normalizeHackathonId(hackathonId))
+    : db.prepare('SELECT * FROM votes ORDER BY voted_at DESC').all();
   return rows.map(r => ({
     id: r.id,
+    hackathonId: r.hackathon_id || DEFAULT_HACKATHON_ID,
     projectId: r.project_id,
     projectName: r.project_name,
     voterWallet: r.voter_wallet,
@@ -525,12 +544,15 @@ export function getAllVotes() {
   }));
 }
 
-export function getVoteByVoter(voterWallet) {
+export function getVoteByVoter(voterWallet, hackathonId) {
   const db = getDatabase();
-  const r = db.prepare('SELECT * FROM votes WHERE LOWER(voter_wallet) = LOWER(?)').get(voterWallet);
+  const r = hackathonId
+    ? db.prepare('SELECT * FROM votes WHERE LOWER(voter_wallet) = LOWER(?) AND hackathon_id = ?').get(voterWallet, normalizeHackathonId(hackathonId))
+    : db.prepare('SELECT * FROM votes WHERE LOWER(voter_wallet) = LOWER(?)').get(voterWallet);
   if (!r) return null;
   return {
     id: r.id,
+    hackathonId: r.hackathon_id || DEFAULT_HACKATHON_ID,
     projectId: r.project_id,
     projectName: r.project_name,
     voterWallet: r.voter_wallet,
@@ -550,7 +572,9 @@ export function castVote(voteData) {
   const db = getDatabase();
   const voterWallet = voteData.voterWallet;
   const newProjectId = voteData.projectId;
-  const existingVote = getVoteByVoter(voterWallet);
+  const projectRow = db.prepare('SELECT hackathon_id FROM projects WHERE id = ?').get(newProjectId);
+  const hackathonId = normalizeHackathonId(voteData.hackathonId || projectRow?.hackathon_id);
+  const existingVote = getVoteByVoter(voterWallet, hackathonId);
 
   if (existingVote && existingVote.projectId !== newProjectId) {
     // Voter switched pick: decrement previous project
@@ -567,11 +591,11 @@ export function castVote(voteData) {
 
   const stmt = db.prepare(`
     INSERT INTO votes (
-      id, project_id, project_name, voter_wallet, voter_name,
+      id, hackathon_id, project_id, project_name, voter_wallet, voter_name,
       voter_avatar, voter_provider, score, signed_message, signature,
       scheme, tx_hash, voted_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(voter_wallet) DO UPDATE SET
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(hackathon_id, voter_wallet) DO UPDATE SET
       project_id = excluded.project_id,
       project_name = excluded.project_name,
       voter_name = excluded.voter_name,
@@ -585,6 +609,7 @@ export function castVote(voteData) {
 
   stmt.run(
     id,
+    hackathonId,
     newProjectId,
     voteData.projectName,
     voterWallet,
@@ -599,7 +624,7 @@ export function castVote(voteData) {
     votedAt
   );
 
-  return getVoteByVoter(voterWallet);
+  return getVoteByVoter(voterWallet, hackathonId);
 }
 
 export function getDatabaseStats() {
@@ -628,4 +653,50 @@ export function resetDatabase() {
   `);
   initSchema(db);
   return getDatabaseStats();
+}
+
+
+export function getAllHackathons() {
+  const db = getDatabase();
+  const rows = db.prepare('SELECT * FROM hackathons ORDER BY created_at DESC').all();
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    description: r.description || '',
+    votingOpensAt: r.voting_opens_at || null,
+    votingClosesAt: r.voting_closes_at || null,
+    status: r.status || 'active',
+    createdAt: r.created_at,
+  }));
+}
+
+export function getHackathonById(id) {
+  const db = getDatabase();
+  const r = db.prepare('SELECT * FROM hackathons WHERE id = ?').get(id);
+  if (!r) return null;
+  return {
+    id: r.id,
+    name: r.name,
+    description: r.description || '',
+    votingOpensAt: r.voting_opens_at || null,
+    votingClosesAt: r.voting_closes_at || null,
+    status: r.status || 'active',
+    createdAt: r.created_at,
+  };
+}
+
+export function saveHackathon(input) {
+  const db = getDatabase();
+  const h = validateHackathonInput(input);
+  db.prepare(`
+    INSERT INTO hackathons (id, name, description, voting_opens_at, voting_closes_at, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      description = excluded.description,
+      voting_opens_at = excluded.voting_opens_at,
+      voting_closes_at = excluded.voting_closes_at,
+      status = excluded.status
+  `).run(h.id, h.name, h.description, h.votingOpensAt, h.votingClosesAt, h.status, h.createdAt);
+  return getHackathonById(h.id);
 }
