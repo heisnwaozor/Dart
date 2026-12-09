@@ -11,7 +11,11 @@ import {
   getVoteByVoter,
   castVote,
   getDatabaseStats,
-  resetDatabase
+  resetDatabase,
+  isAuthorizedJudge,
+  upsertJudgeScore,
+  getJudgeScores,
+  getCombinedRankings
 } from './db.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
@@ -429,6 +433,52 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 500, { ok: false, error: err.message });
       return true;
     }
+  }
+
+  // 4b. Judges scoring API (strictly separate from public SEP-53 votes)
+  if (pathname === '/api/judge-scores' && method === 'GET') {
+    const judgeWallet = req.headers['x-judge-wallet'] || url.searchParams.get('judgeWallet') || '';
+    if (!isAuthorizedJudge(String(judgeWallet))) {
+      sendJson(res, 403, { ok: false, error: 'Forbidden: authorized judge wallet required' });
+      return true;
+    }
+    const projectId = url.searchParams.get('projectId') || undefined;
+    const onlyMine = url.searchParams.get('mine') === 'true';
+    const scores = getJudgeScores({
+      projectId,
+      judgeWallet: onlyMine ? String(judgeWallet) : undefined
+    });
+    sendJson(res, 200, { ok: true, scores });
+    return true;
+  }
+
+  if (pathname === '/api/judge-scores' && method === 'POST') {
+    try {
+      const body = await parseBody(req);
+      const judgeWallet = req.headers['x-judge-wallet'] || body.judgeWallet || '';
+      if (!isAuthorizedJudge(String(judgeWallet))) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: authorized judge wallet required' });
+        return true;
+      }
+      const saved = upsertJudgeScore({ ...body, judgeWallet: String(judgeWallet) });
+      sendJson(res, 201, { ok: true, score: saved });
+      return true;
+    } catch (err) {
+      const status = err.statusCode || 400;
+      sendJson(res, status, { ok: false, error: err.message });
+      return true;
+    }
+  }
+
+  if (pathname === '/api/rankings/combined' && method === 'GET') {
+    const judgeWeight = url.searchParams.get('judgeWeight');
+    const publicWeight = url.searchParams.get('publicWeight');
+    const result = getCombinedRankings({
+      judgeWeight: judgeWeight !== null ? Number(judgeWeight) : 0.6,
+      publicWeight: publicWeight !== null ? Number(publicWeight) : 0.4
+    });
+    sendJson(res, 200, { ok: true, ...result });
+    return true;
   }
 
   // 5. Database reset endpoint

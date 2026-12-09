@@ -1,3 +1,4 @@
+import { isWalletInAllowlist, isUserJudgeRole, validateRubricScores, computeCombinedRankings } from './judge-logic.js';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -62,6 +63,21 @@ function initSchema(db) {
       scheme TEXT NOT NULL,
       tx_hash TEXT NOT NULL,
       voted_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS judge_scores (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL,
+      judgeWallet TEXT NOT NULL,
+      judgeName TEXT,
+      technicalDepth REAL NOT NULL,
+      ux REAL NOT NULL,
+      innovation REAL NOT NULL,
+      impact REAL NOT NULL,
+      totalScore REAL NOT NULL,
+      notes TEXT,
+      updatedAt TEXT NOT NULL,
+      UNIQUE(projectId, judgeWallet)
     );
   `);
 
@@ -607,6 +623,7 @@ export function getDatabaseStats() {
   const usersCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
   const projectsCount = db.prepare('SELECT COUNT(*) as c FROM projects').get().c;
   const votesCount = db.prepare('SELECT COUNT(*) as c FROM votes').get().c;
+  const judgeScoresCount = db.prepare('SELECT COUNT(*) as c FROM judge_scores').get().c;
 
   return {
     engine: 'SQLite (node:sqlite)',
@@ -615,6 +632,7 @@ export function getDatabaseStats() {
     usersCount: Number(usersCount),
     projectsCount: Number(projectsCount),
     votesCount: Number(votesCount),
+    judgeScoresCount: Number(judgeScoresCount),
     timestamp: new Date().toISOString()
   };
 }
@@ -622,10 +640,102 @@ export function getDatabaseStats() {
 export function resetDatabase() {
   const db = getDatabase();
   db.exec(`
+    DROP TABLE IF EXISTS judge_scores;
     DROP TABLE IF EXISTS votes;
     DROP TABLE IF EXISTS projects;
     DROP TABLE IF EXISTS users;
   `);
   initSchema(db);
   return getDatabaseStats();
+}
+
+
+export { validateRubricScores };
+
+export function isAuthorizedJudge(wallet) {
+  if (isWalletInAllowlist(wallet)) return true;
+  if (!wallet || typeof wallet !== 'string') return false;
+  const user = getUserByWallet(wallet.trim());
+  return isUserJudgeRole(user);
+}
+
+export function upsertJudgeScore(scoreData) {
+  const db = getDatabase();
+  const judgeWallet = String(scoreData?.judgeWallet || '').trim();
+  const projectId = String(scoreData?.projectId || '').trim();
+  if (!judgeWallet || !projectId) {
+    throw new Error('judgeWallet and projectId are required');
+  }
+  if (!isAuthorizedJudge(judgeWallet)) {
+    const err = new Error('Forbidden: wallet is not an authorized judge');
+    err.statusCode = 403;
+    throw err;
+  }
+  const project = getProjectById(projectId);
+  if (!project) {
+    const err = new Error(`Project not found: ${projectId}`);
+    err.statusCode = 404;
+    throw err;
+  }
+  const rubric = validateRubricScores(scoreData);
+  const judge = getUserByWallet(judgeWallet);
+  const judgeName = scoreData.judgeName || judge?.name || 'Authorized Judge';
+  const notes = typeof scoreData.notes === 'string' ? scoreData.notes.trim().slice(0, 2000) : '';
+  const updatedAt = new Date().toISOString();
+  const id = `jscore:${projectId}:${judgeWallet}`;
+
+  db.prepare(`
+    INSERT INTO judge_scores (
+      id, projectId, judgeWallet, judgeName,
+      technicalDepth, ux, innovation, impact,
+      totalScore, notes, updatedAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(projectId, judgeWallet) DO UPDATE SET
+      judgeName = excluded.judgeName,
+      technicalDepth = excluded.technicalDepth,
+      ux = excluded.ux,
+      innovation = excluded.innovation,
+      impact = excluded.impact,
+      totalScore = excluded.totalScore,
+      notes = excluded.notes,
+      updatedAt = excluded.updatedAt
+  `).run(
+    id,
+    projectId,
+    judgeWallet,
+    judgeName,
+    rubric.technicalDepth,
+    rubric.ux,
+    rubric.innovation,
+    rubric.impact,
+    rubric.totalScore,
+    notes,
+    updatedAt
+  );
+
+  return db.prepare('SELECT * FROM judge_scores WHERE projectId = ? AND judgeWallet = ?').get(projectId, judgeWallet);
+}
+
+export function getJudgeScores(filters = {}) {
+  const db = getDatabase();
+  if (filters.projectId && filters.judgeWallet) {
+    return db
+      .prepare('SELECT * FROM judge_scores WHERE projectId = ? AND judgeWallet = ? ORDER BY updatedAt DESC')
+      .all(filters.projectId, filters.judgeWallet);
+  }
+  if (filters.projectId) {
+    return db
+      .prepare('SELECT * FROM judge_scores WHERE projectId = ? ORDER BY updatedAt DESC')
+      .all(filters.projectId);
+  }
+  if (filters.judgeWallet) {
+    return db
+      .prepare('SELECT * FROM judge_scores WHERE judgeWallet = ? ORDER BY updatedAt DESC')
+      .all(filters.judgeWallet);
+  }
+  return db.prepare('SELECT * FROM judge_scores ORDER BY updatedAt DESC').all();
+}
+
+export function getCombinedRankings(options = {}) {
+  return computeCombinedRankings(getAllProjects(), getAllVotes(), getJudgeScores(), options);
 }
