@@ -185,4 +185,93 @@ export class DatabaseService {
       return null;
     }
   }
+
+  public static async adminLogin(
+    passcode: string
+  ): Promise<{ ok: boolean; sessionToken?: string; expiresAt?: number; error?: string }> {
+    try {
+      const res = await fetch(`${this.BASE_URL}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode })
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to authenticate admin session' };
+    }
+  }
+
+  public static async verifyAdminSession(
+    token: string
+  ): Promise<{ ok: boolean; authenticated?: boolean; votingLocked?: boolean; hiddenProjectIds?: string[]; error?: string }> {
+    try {
+      const res = await fetch(`${this.BASE_URL}/api/admin/session`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      return await res.json();
+    } catch {
+      return { ok: false, authenticated: false };
+    }
+  }
+
+  public static async getAdminRecords(
+    token: string
+  ): Promise<{ ok: boolean; users: PollarUser[]; stats: DatabaseStats | null; votingLocked: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${this.BASE_URL}/api/admin/records`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, users: [], stats: null, votingLocked: false, error: data.error || 'Unauthorized' };
+      }
+      return {
+        ok: true,
+        users: data.users || [],
+        stats: data.stats || null,
+        votingLocked: Boolean(data.votingLocked),
+      };
+    } catch (err: any) {
+      return { ok: false, users: [], stats: null, votingLocked: false, error: err?.message || 'Request failed' };
+    }
+  }
+
+  public static async setVotingLock(
+    token: string,
+    locked: boolean
+  ): Promise<{ ok: boolean; votingLocked?: boolean; message?: string; error?: string }> {
+    try {
+      const res = await fetch(`${this.BASE_URL}/api/admin/voting-lock`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ locked })
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to update voting lock' };
+    }
+  }
+
+  public static async moderateProject(
+    token: string,
+    projectId: string,
+    hidden: boolean
+  ): Promise<{ ok: boolean; projectId?: string; hidden?: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${this.BASE_URL}/api/admin/moderate-project`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ projectId, hidden })
+      });
+      return await res.json();
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to moderate project' };
+    }
+  }
 }

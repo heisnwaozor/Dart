@@ -13,7 +13,9 @@ import {
   Users,
   Database,
   RefreshCw,
-  UserCheck
+  UserCheck,
+  Lock,
+  Unlock
 } from 'lucide-react';
 import { PublicVote, PollarUser } from '../types';
 import { DatabaseService, DatabaseStats } from '../lib/databaseService';
@@ -39,28 +41,103 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
   const [dbUsers, setDbUsers] = useState<PollarUser[]>([]);
   const [dbStats, setDbStats] = useState<DatabaseStats | null>(null);
   const [isRefreshingDb, setIsRefreshingDb] = useState(false);
+  const [adminToken, setAdminToken] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('dart_admin_session_token');
+    } catch {
+      return null;
+    }
+  });
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
+  const [isUnlockingAdmin, setIsUnlockingAdmin] = useState(false);
+  const [votingLocked, setVotingLocked] = useState(false);
+  const [isUpdatingLock, setIsUpdatingLock] = useState(false);
 
-  const fetchDatabaseInfo = async () => {
+  const isAdminUnlocked = Boolean(adminToken);
+
+  const fetchDatabaseInfo = async (tokenOverride?: string | null) => {
+    const activeToken = tokenOverride !== undefined ? tokenOverride : adminToken;
+    if (!activeToken) {
+      setDbUsers([]);
+      setDbStats(null);
+      return;
+    }
     setIsRefreshingDb(true);
     try {
-      const [users, stats] = await Promise.all([
-        DatabaseService.getUsers(),
-        DatabaseService.getStatus()
-      ]);
-      setDbUsers(users);
-      setDbStats(stats);
+      const result = await DatabaseService.getAdminRecords(activeToken);
+      if (!result.ok) {
+        setAdminToken(null);
+        try { sessionStorage.removeItem('dart_admin_session_token'); } catch {}
+        setDbUsers([]);
+        setDbStats(null);
+        setAdminAuthError(result.error || 'Admin session expired. Please unlock again.');
+        return;
+      }
+      setDbUsers(result.users);
+      setDbStats(result.stats);
+      setVotingLocked(result.votingLocked);
+      setAdminAuthError(null);
     } catch (err) {
-      console.warn('Database fetch notice:', err);
+      console.warn('Admin database fetch notice:', err);
     } finally {
       setIsRefreshingDb(false);
     }
   };
 
+  const handleAdminUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminPasscode.trim()) {
+      setAdminAuthError('Please enter the organizer admin passcode.');
+      return;
+    }
+    setIsUnlockingAdmin(true);
+    setAdminAuthError(null);
+    try {
+      const res = await DatabaseService.adminLogin(adminPasscode.trim());
+      if (!res.ok || !res.sessionToken) {
+        setAdminAuthError(res.error || 'Invalid admin passcode.');
+        return;
+      }
+      try { sessionStorage.setItem('dart_admin_session_token', res.sessionToken); } catch {}
+      setAdminToken(res.sessionToken);
+      setAdminPasscode('');
+      await fetchDatabaseInfo(res.sessionToken);
+    } finally {
+      setIsUnlockingAdmin(false);
+    }
+  };
+
+  const handleAdminLock = () => {
+    try { sessionStorage.removeItem('dart_admin_session_token'); } catch {}
+    setAdminToken(null);
+    setDbUsers([]);
+    setDbStats(null);
+    setAdminAuthError(null);
+  };
+
+  const handleToggleVotingLock = async () => {
+    if (!adminToken) return;
+    setIsUpdatingLock(true);
+    try {
+      const res = await DatabaseService.setVotingLock(adminToken, !votingLocked);
+      if (res.ok && typeof res.votingLocked === 'boolean') {
+        setVotingLocked(res.votingLocked);
+      }
+    } finally {
+      setIsUpdatingLock(false);
+    }
+  };
+
   useEffect(() => {
-    fetchDatabaseInfo();
+    if (adminToken) {
+      fetchDatabaseInfo(adminToken);
+    }
 
     const handleAuthOrData = () => {
-      fetchDatabaseInfo();
+      if (adminToken) {
+        fetchDatabaseInfo(adminToken);
+      }
     };
 
     window.addEventListener('pollar_auth_changed', handleAuthOrData);
@@ -70,7 +147,7 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
       window.removeEventListener('pollar_auth_changed', handleAuthOrData);
       window.removeEventListener('pollar_data_changed', handleAuthOrData);
     };
-  }, []);
+  }, [adminToken]);
 
   const cleanUserWallet = (currentUser?.walletAddress || userVote?.voterWallet || '').trim().toLowerCase();
 
@@ -158,15 +235,17 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
 
           {/* Action CTAs */}
           <div className="flex items-center space-x-4 animate-spring stagger-2">
-            <button
-              onClick={activeLedger === 'votes' ? exportJson : exportUsersJson}
-              className="ctrl-roll-button magnetic-pull flex items-center space-x-2.5 px-7 py-4 rounded-full bg-[#ecefec] dark:bg-white/[0.08] hover:bg-slate-200 dark:hover:bg-white/[0.14] text-slate-950 dark:text-white border-2 border-slate-950 dark:border-white/20 text-xs sm:text-sm font-bold transition-all shadow-md active:scale-95"
-            >
-              <Download className="w-4 h-4 text-blue-500" />
-              <span className="ctrl-roll-label">
-                {activeLedger === 'votes' ? 'Export Verified Votes (JSON)' : 'Export Users Ledger (JSON)'}
-              </span>
-            </button>
+            {(activeLedger === 'votes' || isAdminUnlocked) && (
+              <button
+                onClick={activeLedger === 'votes' ? exportJson : exportUsersJson}
+                className="ctrl-roll-button magnetic-pull flex items-center space-x-2.5 px-7 py-4 rounded-full bg-[#ecefec] dark:bg-white/[0.08] hover:bg-slate-200 dark:hover:bg-white/[0.14] text-slate-950 dark:text-white border-2 border-slate-950 dark:border-white/20 text-xs sm:text-sm font-bold transition-all shadow-md active:scale-95"
+              >
+                <Download className="w-4 h-4 text-blue-500" />
+                <span className="ctrl-roll-label">
+                  {activeLedger === 'votes' ? 'Export Verified Votes (JSON)' : 'Export Users Ledger (JSON)'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -193,7 +272,7 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
             }`}
           >
             <Users className="w-4 h-4" />
-            <span className="ctrl-roll-label">Registered Accounts & Voters ({dbUsers.length})</span>
+            <span className="ctrl-roll-label">{isAdminUnlocked ? `Admin Database Records (${dbUsers.length})` : 'Admin Database Records (Locked)'}</span>
           </button>
         </div>
 
@@ -389,8 +468,49 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
           </>
         )}
 
-        {/* VIEW 2: REGISTERED ACCOUNTS & VOTERS LEDGER */}
-        {activeLedger === 'users' && (
+        {/* VIEW 2: ADMIN-GATED REGISTERED ACCOUNTS & DATABASE RECORDS */}
+        {activeLedger === 'users' && !isAdminUnlocked && (
+          <div className="ctrl-card p-8 sm:p-12 max-w-xl mx-auto shadow-xl space-y-6">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-full bg-amber-500/15 border border-amber-500/40 flex items-center justify-center">
+                <Lock className="w-5 h-5 text-amber-500" />
+              </div>
+              <div>
+                <h3 className="text-xl font-black dark:text-white text-slate-950">Admin Access Required</h3>
+                <p className="text-xs sm:text-sm dark:text-slate-400 text-slate-600">
+                  Private user records, moderation controls, and database exports are restricted to verified organizers.
+                </p>
+              </div>
+            </div>
+            <form onSubmit={handleAdminUnlock} className="space-y-4">
+              <input
+                type="password"
+                value={adminPasscode}
+                onChange={e => setAdminPasscode(e.target.value)}
+                placeholder="Enter organizer admin passcode..."
+                aria-label="Organizer admin passcode"
+                className="w-full px-4 py-3 rounded-xl dark:bg-[#0E1527] bg-[#ecefec]/60 border-2 dark:border-white/[0.1] border-slate-300 text-sm dark:text-white text-slate-900 placeholder-slate-400 focus:outline-none focus:border-slate-950 dark:focus:border-blue-400 font-mono"
+              />
+              {adminAuthError && (
+                <p className="text-xs font-semibold text-rose-500" role="alert">
+                  {adminAuthError}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={isUnlockingAdmin}
+                className="ctrl-roll-button w-full flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#05c92f] text-slate-950 border-2 border-slate-950 text-sm font-black shadow-md disabled:opacity-60"
+              >
+                <Unlock className="w-4 h-4" />
+                <span className="ctrl-roll-label">
+                  {isUnlockingAdmin ? 'Verifying Admin Access...' : 'Unlock Admin View'}
+                </span>
+              </button>
+            </form>
+          </div>
+        )}
+
+        {activeLedger === 'users' && isAdminUnlocked && (
           <>
             {/* Database Engine Status Card */}
             <div className="ctrl-card mb-12 p-8 sm:p-10 flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
@@ -410,9 +530,28 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
-                  onClick={fetchDatabaseInfo}
+                  onClick={handleToggleVotingLock}
+                  disabled={isUpdatingLock}
+                  className={`ctrl-roll-button flex items-center space-x-2 px-5 py-3 rounded-full border text-xs font-mono shadow-sm ${
+                    votingLocked
+                      ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
+                      : 'bg-amber-500/15 border-amber-500/40 text-amber-500'
+                  }`}
+                >
+                  {votingLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  <span className="ctrl-roll-label">{votingLocked ? 'Reopen Voting' : 'Lock Voting'}</span>
+                </button>
+                <button
+                  onClick={handleAdminLock}
+                  className="ctrl-roll-button flex items-center space-x-2 px-5 py-3 rounded-full bg-[#ecefec] dark:bg-black/50 border dark:border-white/[0.08] border-slate-300 text-xs font-mono dark:text-slate-300 text-slate-800 shadow-sm"
+                >
+                  <Lock className="w-3.5 h-3.5 text-rose-500" />
+                  <span className="ctrl-roll-label">Lock Admin View</span>
+                </button>
+                <button
+                  onClick={() => fetchDatabaseInfo()}
                   disabled={isRefreshingDb}
                   className="ctrl-roll-button flex items-center space-x-2 px-5 py-3 rounded-full bg-[#ecefec] dark:bg-black/50 border dark:border-white/[0.08] border-slate-300 text-xs font-mono dark:text-slate-300 text-slate-800 shadow-sm"
                 >
