@@ -11,6 +11,7 @@ import {
   CheckCircle
 } from 'lucide-react';
 import { Project, PublicVote, PollarUser } from '../types';
+import { InlineErrorBanner, LoadingSkeletonGrid } from './ApiStateBanner';
 
 interface LeaderboardProps {
   projects: Project[];
@@ -20,6 +21,9 @@ interface LeaderboardProps {
   onSelectProject: (project: Project) => void;
   onInitiateVote: (project: Project) => void;
   onCheckMyVote?: () => void;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const Leaderboard: React.FC<LeaderboardProps> = ({
@@ -30,6 +34,9 @@ export const Leaderboard: React.FC<LeaderboardProps> = ({
   onSelectProject,
   onInitiateVote,
   onCheckMyVote,
+  isLoading = false,
+  error = null,
+  onRetry,
 }) => {
   const sortedProjects = [...projects].sort((a, b) => (b.publicVotesCount || 0) - (a.publicVotesCount || 0));
 
@@ -47,6 +54,16 @@ export const Leaderboard: React.FC<LeaderboardProps> = ({
 
   return (
     <section className="py-10 sm:py-14 lg:py-16 border-b dark:border-white/[0.08] border-slate-200">
+      {error && (
+        <div className="mb-6">
+          <InlineErrorBanner message={error} onRetry={onRetry} retryLabel="Retry leaderboard" />
+        </div>
+      )}
+      {isLoading && projects.length === 0 && (
+        <div className="mb-6">
+          <LoadingSkeletonGrid variant="rows" count={5} label="Loading leaderboard rankings..." />
+        </div>
+      )}
       <div className="motion-container">
         
         {/* Title Header: Clean and balanced Ctrl aesthetic with Mask Reveal */}

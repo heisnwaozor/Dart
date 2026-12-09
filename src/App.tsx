@@ -33,6 +33,8 @@ const MainApp: React.FC = () => {
   const [isSubmitOpen, setIsSubmitOpen] = useState(false);
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
+  const [isLoadingData, setIsLoadingData] = useState(true);
+  const [dataError, setDataError] = useState<string | null>(null);
   const [authConfig, setAuthConfig] = useState<{
     isOpen: boolean;
     initialTab?: 'signup' | 'signin' | 'presets';
@@ -46,10 +48,24 @@ const MainApp: React.FC = () => {
     setAuthConfig({ isOpen: true, initialTab, defaultRole });
   };
 
+  const syncBackendData = async () => {
+    setIsLoadingData(true);
+    setDataError(null);
+    try {
+      await PollarClientService.syncWithDatabase();
+      setProjects(PollarClientService.getProjects());
+      setPublicVotes(PollarClientService.getPublicVotes());
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Unable to sync data from backend API.');
+    } finally {
+      setIsLoadingData(false);
+    }
+  };
+
   // Initial database sync and event listeners
   useEffect(() => {
     // Initial sync with SQLite backend database
-    PollarClientService.syncWithDatabase();
+    syncBackendData();
 
     const handleDataChange = () => {
       setProjects(PollarClientService.getProjects());
@@ -174,6 +190,9 @@ const MainApp: React.FC = () => {
 
                 <ProjectGrid
                   projects={projects}
+                  isLoading={isLoadingData}
+                  error={dataError}
+                  onRetry={syncBackendData}
                   currentUser={currentUser}
                   userVote={activeUserVote}
                   onSelectProject={project => setInspectingProject(project)}
@@ -186,6 +205,9 @@ const MainApp: React.FC = () => {
             {activeTab === 'leaderboard' && (
               <Leaderboard
                 projects={projects}
+                isLoading={isLoadingData}
+                error={dataError}
+                onRetry={syncBackendData}
                 publicVotes={publicVotes}
                 currentUser={currentUser}
                 userVote={activeUserVote}
@@ -198,6 +220,9 @@ const MainApp: React.FC = () => {
             {activeTab === 'audit' && (
               <AuditExplorer 
                 votes={publicVotes}
+                isLoading={isLoadingData}
+                error={dataError}
+                onRetry={syncBackendData}
                 currentUser={currentUser}
                 userVote={activeUserVote}
               />

@@ -14,6 +14,7 @@ import {
   Zap
 } from 'lucide-react';
 import { Project, PollarUser, PublicVote } from '../types';
+import { InlineErrorBanner, LoadingSkeletonGrid } from './ApiStateBanner';
 
 interface ProjectGridProps {
   projects: Project[];
@@ -22,6 +23,9 @@ interface ProjectGridProps {
   onSelectProject: (project: Project) => void;
   onInitiateVote: (project: Project) => void;
   onCheckMyVote?: () => void;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const ProjectGrid: React.FC<ProjectGridProps> = ({
@@ -31,6 +35,9 @@ export const ProjectGrid: React.FC<ProjectGridProps> = ({
   onSelectProject,
   onInitiateVote,
   onCheckMyVote,
+  isLoading = false,
+  error = null,
+  onRetry,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string>('All');
@@ -81,6 +88,16 @@ export const ProjectGrid: React.FC<ProjectGridProps> = ({
 
   return (
     <section id="projects-section" className="py-20 sm:py-28 lg:py-36 border-b dark:border-white/[0.08] border-slate-200">
+      {error && (
+        <div className="mb-6">
+          <InlineErrorBanner message={error} onRetry={onRetry} retryLabel="Retry loading projects" />
+        </div>
+      )}
+      {isLoading && projects.length === 0 && (
+        <div className="mb-6">
+          <LoadingSkeletonGrid variant="cards" count={6} label="Loading projects..." />
+        </div>
+      )}
       <div className="motion-container">
         
         {/* Ctrl Section Header: Mask reveal and physics easing */}
