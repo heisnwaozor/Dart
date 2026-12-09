@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { checkVoteSwitchCooldown } from './voteCooldown.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -420,6 +421,19 @@ export async function handleApiRequest(req, res) {
           provider: body.voterProvider || 'google',
           role: 'voter'
         });
+      }
+
+      const existingVote = getVoteByVoter(body.voterWallet);
+      const cooldown = checkVoteSwitchCooldown(existingVote, body.projectId);
+      if (!cooldown.allowed) {
+        res.setHeader('Retry-After', String(cooldown.retryAfterSeconds));
+        sendJson(res, 429, {
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: `Vote change cooldown active. Please wait ${cooldown.retryAfterSeconds}s before changing your vote.`,
+          retryAfterSeconds: cooldown.retryAfterSeconds,
+        });
+        return true;
       }
 
       const vote = castVote(body);
