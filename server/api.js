@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { voteEventBus } from './vote-stream.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -381,6 +382,12 @@ export async function handleApiRequest(req, res) {
   }
 
   // 4. Votes endpoints
+  // GET /api/votes/stream - Server-Sent Events (SSE) stream for live vote count updates
+  if (pathname === '/api/votes/stream' && method === 'GET') {
+    voteEventBus.subscribe(res);
+    return;
+  }
+
   if (pathname === '/api/votes' && method === 'GET') {
     const votes = getAllVotes();
     sendJson(res, 200, { ok: true, votes });
@@ -423,6 +430,11 @@ export async function handleApiRequest(req, res) {
       }
 
       const vote = castVote(body);
+      voteEventBus.broadcastVoteUpdate({
+        projectId: vote?.projectId || body.projectId,
+        projectName: vote?.projectName || body.projectName,
+        voterWallet: vote?.voterWallet || body.voterWallet,
+      });
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
       return true;
     } catch (err) {
