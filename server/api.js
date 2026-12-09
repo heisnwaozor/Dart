@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { applyCorsHeaders, applySecurityHeaders } from './securityHeaders.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -39,9 +40,7 @@ function verifyVerificationToken(email, code, token) {
 function sendJson(res, statusCode, data) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  applySecurityHeaders(res);
   res.end(JSON.stringify(data));
 }
 
@@ -71,12 +70,16 @@ export async function handleApiRequest(req, res) {
   const pathname = url.pathname;
   const method = req.method;
 
+  // Enforce configurable CORS allowlist and standard security headers
+  const corsCheck = applyCorsHeaders(req, res);
+  if (!corsCheck.allowed) {
+    sendJson(res, 403, { ok: false, error: 'Origin not allowed by CORS policy' });
+    return true;
+  }
+
   // Handle CORS preflight
   if (method === 'OPTIONS') {
     res.statusCode = 204;
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.end();
     return true;
   }
