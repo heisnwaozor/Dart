@@ -13,6 +13,7 @@ import { PollarAuthModal } from './components/PollarAuthModal';
 import { VoteReceiptModal } from './components/VoteReceiptModal';
 import { Project, PublicVote, PollarUser } from './types';
 import { PollarClientService } from './lib/pollar';
+import { useRealtimeVotes } from './hooks/useRealtimeVotes';
 import { INITIAL_HACKATHON } from './data/mockData';
 import { ThemeProvider } from './context/ThemeContext';
 import { PollarProvider } from '@pollar/react';
