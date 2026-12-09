@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { filterAndPaginateVotes } from './votes-query.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -381,9 +382,14 @@ export async function handleApiRequest(req, res) {
   }
 
   // 4. Votes endpoints
-  if (pathname === '/api/votes' && method === 'GET') {
-    const votes = getAllVotes();
-    sendJson(res, 200, { ok: true, votes });
+  if ((pathname === '/api/votes' || pathname === '/votes') && method === 'GET') {
+    const result = filterAndPaginateVotes(getAllVotes(), {
+      projectId: url.searchParams.get('projectId'),
+      voterWallet: url.searchParams.get('voterWallet'),
+      limit: url.searchParams.get('limit'),
+      offset: url.searchParams.get('offset')
+    });
+    sendJson(res, 200, { ok: true, ...result });
     return true;
   }
 
