@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { ERROR_CODES, sendError } from './errors.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -99,7 +100,7 @@ export async function handleApiRequest(req, res) {
     const identifier = decodeURIComponent(pathname.replace('/api/users/', ''));
     const user = getUserByWallet(identifier) || getUserByEmail(identifier);
     if (!user) {
-      sendJson(res, 404, { ok: false, error: 'User not found in database' });
+      sendError(res, 404, ERROR_CODES.NOT_FOUND, 'User not found in database');
       return true;
     }
     sendJson(res, 200, { ok: true, user });
@@ -115,7 +116,7 @@ export async function handleApiRequest(req, res) {
       const clientSecret = process.env.GITHUB_CLIENT_SECRET || process.env.VITE_GITHUB_CLIENT_SECRET;
 
       if (!code) {
-        sendJson(res, 400, { ok: false, error: 'Missing authorization code' });
+        sendError(res, 400, ERROR_CODES.VALIDATION_ERROR, 'Missing authorization code');
         return true;
       }
 
@@ -189,7 +190,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendError(res, 500, ERROR_CODES.INTERNAL_ERROR, err.message);
       return true;
     }
   }
@@ -251,7 +252,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendError(res, 500, ERROR_CODES.INTERNAL_ERROR, err.message);
       return true;
     }
   }
@@ -265,16 +266,13 @@ export async function handleApiRequest(req, res) {
       const verificationToken = body.verificationToken;
 
       if (!email || !code) {
-        sendJson(res, 400, { ok: false, error: 'Email and 6-digit code are required.' });
+        sendError(res, 400, ERROR_CODES.VALIDATION_ERROR, 'Email and 6-digit code are required.');
         return true;
       }
 
       const isValid = verifyVerificationToken(email, code, verificationToken);
       if (!isValid) {
-        sendJson(res, 400, {
-          ok: false,
-          error: 'Invalid or expired verification code. Please check your email or request a new code.'
-        });
+        sendError(res, 400, ERROR_CODES.AUTH_FAILED, 'Invalid or expired verification code. Please check your email or request a new code.');
         return true;
       }
 
@@ -285,7 +283,7 @@ export async function handleApiRequest(req, res) {
       });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendError(res, 500, ERROR_CODES.INTERNAL_ERROR, err.message);
       return true;
     }
   }
@@ -295,7 +293,7 @@ export async function handleApiRequest(req, res) {
     try {
       const body = await parseBody(req);
       if (!body.walletAddress && !body.email && !body.name) {
-        sendJson(res, 400, { ok: false, error: 'Missing required user fields (name, email or wallet)' });
+        sendError(res, 400, ERROR_CODES.VALIDATION_ERROR, 'Missing required user fields (name, email or wallet)');
         return true;
       }
 
@@ -323,7 +321,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Account recorded in database', user: saved });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendError(res, 500, ERROR_CODES.INTERNAL_ERROR, err.message);
       return true;
     }
   }
@@ -339,7 +337,7 @@ export async function handleApiRequest(req, res) {
     const id = pathname.replace('/api/projects/', '');
     const project = getProjectById(id);
     if (!project) {
-      sendJson(res, 404, { ok: false, error: 'Project not found' });
+      sendError(res, 404, ERROR_CODES.NOT_FOUND, 'Project not found');
       return true;
     }
     sendJson(res, 200, { ok: true, project });
@@ -351,10 +349,7 @@ export async function handleApiRequest(req, res) {
     try {
       const body = await parseBody(req);
       if (!body.name || !body.tagline || !body.description || !body.submittedBy) {
-        sendJson(res, 400, {
-          ok: false,
-          error: 'Missing required fields. Project name, tagline, description, and submitter wallet are required.'
-        });
+        sendError(res, 400, ERROR_CODES.VALIDATION_ERROR, 'Missing required fields. Project name, tagline, description, and submitter wallet are required.');
         return true;
       }
 
@@ -375,7 +370,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Project recorded in database', project: saved });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendError(res, 500, ERROR_CODES.INTERNAL_ERROR, err.message);
       return true;
     }
   }
@@ -390,7 +385,7 @@ export async function handleApiRequest(req, res) {
   if (pathname === '/api/votes/my-vote' && method === 'GET') {
     const wallet = url.searchParams.get('wallet');
     if (!wallet) {
-      sendJson(res, 400, { ok: false, error: 'Query parameter wallet is required' });
+      sendError(res, 400, ERROR_CODES.VALIDATION_ERROR, 'Query parameter wallet is required');
       return true;
     }
     const vote = getVoteByVoter(wallet);
@@ -403,10 +398,7 @@ export async function handleApiRequest(req, res) {
     try {
       const body = await parseBody(req);
       if (!body.projectId || !body.voterWallet || !body.signature) {
-        sendJson(res, 400, {
-          ok: false,
-          error: 'Invalid vote payload. Project ID, voter wallet, and cryptographic signature are required.'
-        });
+        sendError(res, 400, ERROR_CODES.VALIDATION_ERROR, 'Invalid vote payload. Project ID, voter wallet, and cryptographic signature are required.');
         return true;
       }
 
@@ -426,7 +418,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
       return true;
     } catch (err) {
-      sendJson(res, 500, { ok: false, error: err.message });
+      sendError(res, 500, ERROR_CODES.INTERNAL_ERROR, err.message);
       return true;
     }
   }
