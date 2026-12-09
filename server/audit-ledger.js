@@ -1,5 +1,3 @@
-import { getAllVotes } from './db.js';
-
 /**
  * Formats a persisted vote row into a public audit proof record.
  */
@@ -30,13 +28,13 @@ export function toAuditProofRecord(vote) {
  * - signature: matches case-insensitive substring of signature or txHash
  * - order: 'asc' | 'desc' (default 'desc', chronological newest first)
  */
-export function queryAuditLedger(filters = {}) {
+export function queryAuditLedger(votes, filters = {}) {
   const projectFilter = (filters.project || '').trim().toLowerCase();
   const voterFilter = (filters.voter || '').trim().toLowerCase();
   const sigFilter = (filters.signature || '').trim().toLowerCase();
   const order = (filters.order || 'desc').toLowerCase() === 'asc' ? 'asc' : 'desc';
 
-  let records = getAllVotes().map(toAuditProofRecord);
+  let records = (Array.isArray(votes) ? votes : []).map(toAuditProofRecord);
 
   if (projectFilter) {
     records = records.filter(

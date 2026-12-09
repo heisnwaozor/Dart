@@ -440,7 +440,7 @@ export async function handleApiRequest(req, res) {
       signature: url.searchParams.get('signature') || '',
       order: url.searchParams.get('order') || 'desc'
     };
-    const proofs = queryAuditLedger(filters);
+    const proofs = queryAuditLedger(getAllVotes(), filters);
     sendJson(res, 200, {
       ok: true,
       count: proofs.length,
