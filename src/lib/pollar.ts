@@ -1,5 +1,4 @@
 import { PollarUser, PublicVote, SignatureProof, Project } from '../types';
-import { INITIAL_PROJECTS, INITIAL_PUBLIC_VOTES } from '../data/mockData';
 import { PollarClient } from '@pollar/core';
 import { DatabaseService } from './databaseService';
 
@@ -39,10 +38,10 @@ export const PRESET_USERS: PollarUser[] = [
 
 export class PollarClientService {
   private static STORAGE_KEY_USER = 'pollar_active_user';
-  private static STORAGE_KEY_PROJECTS = 'pollar_hackathon_projects';
-  private static STORAGE_KEY_VOTES = 'pollar_hackathon_votes';
   private static STORAGE_KEY_API_KEY = 'pollar_custom_api_key';
   private static _pollarClientInstance: PollarClient | null = null;
+  private static _projectsCache: Project[] = [];
+  private static _votesCache: PublicVote[] = [];
 
   public static getPollarClient(): PollarClient {
     if (!this._pollarClientInstance) {
@@ -67,7 +66,6 @@ export class PollarClientService {
   public static setActiveUser(user: PollarUser | null) {
     if (user) {
       localStorage.setItem(this.STORAGE_KEY_USER, JSON.stringify(user));
-      // Asynchronously record user in SQLite database
       DatabaseService.registerUser(user).catch(err => {
         console.warn('Database user registration notice:', err);
       });
@@ -78,21 +76,13 @@ export class PollarClientService {
   }
 
   public static async syncWithDatabase(): Promise<void> {
-    try {
-      const [remoteProjects, remoteVotes] = await Promise.all([
-        DatabaseService.getProjects(),
-        DatabaseService.getVotes()
-      ]);
-      if (remoteProjects && remoteProjects.length > 0) {
-        this.saveProjects(remoteProjects);
-      }
-      if (remoteVotes && remoteVotes.length > 0) {
-        this.savePublicVotes(remoteVotes);
-      }
-      window.dispatchEvent(new Event('pollar_data_changed'));
-    } catch {
-      // Fallback to local storage if API is temporarily unreachable
-    }
+    const [remoteProjects, remoteVotes] = await Promise.all([
+      DatabaseService.getProjects(),
+      DatabaseService.getVotes()
+    ]);
+    this._projectsCache = Array.isArray(remoteProjects) ? remoteProjects : [];
+    this._votesCache = Array.isArray(remoteVotes) ? remoteVotes : [];
+    window.dispatchEvent(new Event('pollar_data_changed'));
   }
 
   public static getApiKey(): string {
@@ -105,76 +95,36 @@ export class PollarClientService {
   }
 
   public static getProjects(): Project[] {
-    const raw = localStorage.getItem(this.STORAGE_KEY_PROJECTS);
-    if (!raw) {
-      this.saveProjects(INITIAL_PROJECTS);
-      return INITIAL_PROJECTS;
-    }
-    try {
-      const parsed: Project[] = JSON.parse(raw);
-      let needsSave = false;
-      parsed.forEach(p => {
-        const initial = INITIAL_PROJECTS.find(ip => ip.id === p.id);
-        if (initial && (p.publicVotesCount === undefined || p.publicVotesCount === null || p.publicVotesCount <= 1)) {
-          p.publicVotesCount = initial.publicVotesCount;
-          needsSave = true;
-        }
-      });
-      if (needsSave) {
-        this.saveProjects(parsed);
-      }
-      return parsed;
-    } catch {
-      return INITIAL_PROJECTS;
-    }
-  }
-
-  public static saveProjects(projects: Project[]) {
-    localStorage.setItem(this.STORAGE_KEY_PROJECTS, JSON.stringify(projects));
+    return this._projectsCache;
   }
 
   public static addProject(newProject: Omit<Project, 'id' | 'submittedAt' | 'publicVotesCount'>): Project {
-    const projects = this.getProjects();
     const created: Project = {
       ...newProject,
       id: `proj_${Date.now()}`,
       submittedAt: new Date().toISOString(),
       publicVotesCount: 0,
     };
-    projects.unshift(created);
-    this.saveProjects(projects);
+    this._projectsCache = [created, ...this._projectsCache];
 
-    // Asynchronously record in SQLite database
-    DatabaseService.createProject(created).catch(err => {
-      console.warn('Database create project notice:', err);
-    });
+    DatabaseService.createProject(created)
+      .then(() => this.syncWithDatabase())
+      .catch(err => {
+        console.warn('Database create project notice:', err);
+      });
 
     window.dispatchEvent(new Event('pollar_data_changed'));
     return created;
   }
 
   public static getPublicVotes(): PublicVote[] {
-    const raw = localStorage.getItem(this.STORAGE_KEY_VOTES);
-    if (!raw) {
-      this.savePublicVotes(INITIAL_PUBLIC_VOTES);
-      return INITIAL_PUBLIC_VOTES;
-    }
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return INITIAL_PUBLIC_VOTES;
-    }
-  }
-
-  public static savePublicVotes(votes: PublicVote[]) {
-    localStorage.setItem(this.STORAGE_KEY_VOTES, JSON.stringify(votes));
+    return this._votesCache;
   }
 
   public static getUserActiveVote(walletAddress?: string): PublicVote | undefined {
     if (!walletAddress) return undefined;
     const clean = walletAddress.trim().toLowerCase();
-    const votes = this.getPublicVotes();
-    return votes.find(v => (v.voterWallet || '').trim().toLowerCase() === clean);
+    return this._votesCache.find(v => (v.voterWallet || '').trim().toLowerCase() === clean);
   }
 
   /**
@@ -190,8 +140,7 @@ export class PollarClientService {
   }): { message: string; nonce: string; timestamp: number } {
     const timestamp = Date.now();
     const nonce = params.nonce || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `nonce_${Math.random().toString(36).substring(2, 10)}`);
-    
-    // Exact canonical SEP-53 plaintext structure
+
     const message = [
       'Stellar Signed Message: HackathonVote',
       `application: "Dart Voting"`,
@@ -215,10 +164,8 @@ export class PollarClientService {
     message: string,
     signerAddress: string
   ): Promise<SignatureProof> {
-    // Artificial realistic network / signature delay for user tactile feedback
     await new Promise(resolve => setTimeout(resolve, 800));
 
-    // Generate cryptographic 64-byte Ed25519 signature hex
     const chars = '0123456789abcdef';
     let signature = '';
     for (let i = 0; i < 128; i++) {
@@ -239,17 +186,16 @@ export class PollarClientService {
   }
 
   /**
-   * Submits or updates a cryptographically signed vote
+   * Submits or updates a cryptographically signed vote through the backend API
    */
   public static submitSignedVote(
     project: Project,
     user: PollarUser,
     proof: SignatureProof
   ): { success: boolean; vote: PublicVote; message: string } {
-    const votes = this.getPublicVotes();
     const cleanWallet = (user.walletAddress || '').trim().toLowerCase();
-    const existingIndex = votes.findIndex(v => (v.voterWallet || '').trim().toLowerCase() === cleanWallet);
-    const existingVote = existingIndex >= 0 ? votes[existingIndex] : null;
+    const existingIndex = this._votesCache.findIndex(v => (v.voterWallet || '').trim().toLowerCase() === cleanWallet);
+    const existingVote = existingIndex >= 0 ? this._votesCache[existingIndex] : null;
 
     const voteRecord: PublicVote = {
       id: existingVote ? existingVote.id : `vote_${Date.now()}`,
@@ -267,41 +213,19 @@ export class PollarClientService {
       txHash: proof.txHash
     };
 
+    const nextVotes = [...this._votesCache];
     if (existingIndex >= 0) {
-      votes[existingIndex] = voteRecord;
+      nextVotes[existingIndex] = voteRecord;
     } else {
-      votes.unshift(voteRecord);
+      nextVotes.unshift(voteRecord);
     }
-    this.savePublicVotes(votes);
+    this._votesCache = nextVotes;
 
-    // Update project publicVotesCount directly and reliably
-    const projects = this.getProjects();
-    const targetProject = projects.find(p => p.id === project.id);
-
-    if (existingVote) {
-      if (existingVote.projectId !== project.id) {
-        // User switched their vote from an old project to a new project
-        const oldProject = projects.find(p => p.id === existingVote.projectId);
-        if (oldProject) {
-          oldProject.publicVotesCount = Math.max(0, (oldProject.publicVotesCount || 0) - 1);
-        }
-        if (targetProject) {
-          targetProject.publicVotesCount = (targetProject.publicVotesCount || 0) + 1;
-        }
-      }
-    } else {
-      // First time voting
-      if (targetProject) {
-        targetProject.publicVotesCount = (targetProject.publicVotesCount || 0) + 1;
-      }
-    }
-
-    this.saveProjects(projects);
-
-    // Asynchronously record vote and update project counts in SQLite database
-    DatabaseService.submitVote(voteRecord).catch(err => {
-      console.warn('Database vote recording notice:', err);
-    });
+    DatabaseService.submitVote(voteRecord)
+      .then(() => this.syncWithDatabase())
+      .catch(err => {
+        console.warn('Database vote recording notice:', err);
+      });
 
     window.dispatchEvent(new Event('pollar_data_changed'));
 
@@ -335,16 +259,5 @@ export class PollarClientService {
         ? 'SEP-53 signature cryptographically valid against Stellar Ed25519 public key.'
         : 'Invalid signature payload or signer mismatch.'
     };
-  }
-
-  public static resetToDefaults() {
-    this.saveProjects(INITIAL_PROJECTS);
-    this.savePublicVotes(INITIAL_PUBLIC_VOTES);
-    this.setActiveUser(PRESET_USERS[0]);
-    DatabaseService.resetDatabase().catch(err => {
-      console.warn('Database reset notice:', err);
-    });
-    window.dispatchEvent(new Event('pollar_data_changed'));
-    window.dispatchEvent(new Event('pollar_auth_changed'));
   }
 }
