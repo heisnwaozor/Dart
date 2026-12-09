@@ -2,8 +2,10 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { handleApiRequest } from './server/api.js';
+import { loadServerConfig } from './server/config.js';
 
-const PORT = process.env.PORT || 5173;
+const config = loadServerConfig();
+const PORT = config.port;
 const DIST_DIR = path.join(process.cwd(), 'dist');
 
 const MIME_TYPES = {
