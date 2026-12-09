@@ -2,6 +2,7 @@ import { PollarUser, PublicVote, SignatureProof, Project } from '../types';
 import { INITIAL_PROJECTS, INITIAL_PUBLIC_VOTES } from '../data/mockData';
 import { PollarClient } from '@pollar/core';
 import { DatabaseService } from './databaseService';
+import { createDataProvider, DataMode, DataProvider, getDataMode, isApiMode } from './dataMode';
 
 // Preset test personas for instant live testing & demonstration
 export const PRESET_USERS: PollarUser[] = [
@@ -44,6 +45,38 @@ export class PollarClientService {
   private static STORAGE_KEY_API_KEY = 'pollar_custom_api_key';
   private static _pollarClientInstance: PollarClient | null = null;
 
+  public static getDataMode(): DataMode {
+    return getDataMode();
+  }
+
+  public static isApiMode(): boolean {
+    return isApiMode();
+  }
+
+  public static getDataProvider(modeOverride?: DataMode): DataProvider {
+    const mode = modeOverride ?? this.getDataMode();
+    return createDataProvider(mode, {
+      demo: {
+        getProjects: () => this.getProjects(),
+        saveProjects: projects => this.saveProjects(projects),
+        getVotes: () => this.getPublicVotes(),
+        saveVotes: votes => this.savePublicVotes(votes),
+        resetDefaults: () => {
+          this.saveProjects(INITIAL_PROJECTS);
+          this.savePublicVotes(INITIAL_PUBLIC_VOTES);
+        },
+      },
+      api: {
+        getProjects: () => DatabaseService.getProjects(),
+        createProject: project => DatabaseService.createProject(project),
+        getVotes: () => DatabaseService.getVotes(),
+        submitVote: vote => DatabaseService.submitVote(vote),
+        registerUser: user => DatabaseService.registerUser(user),
+        resetDatabase: () => DatabaseService.resetDatabase(),
+      },
+    });
+  }
+
   public static getPollarClient(): PollarClient {
     if (!this._pollarClientInstance) {
       const apiKey = this.getApiKey();
@@ -67,10 +100,12 @@ export class PollarClientService {
   public static setActiveUser(user: PollarUser | null) {
     if (user) {
       localStorage.setItem(this.STORAGE_KEY_USER, JSON.stringify(user));
-      // Asynchronously record user in SQLite database
-      DatabaseService.registerUser(user).catch(err => {
-        console.warn('Database user registration notice:', err);
-      });
+      // Route user registration through the active data provider
+      if (this.isApiMode()) {
+        this.getDataProvider('api').registerUser(user).catch(err => {
+          console.warn('Database user registration notice:', err);
+        });
+      }
     } else {
       localStorage.setItem(this.STORAGE_KEY_USER, 'disconnected');
     }
@@ -78,10 +113,14 @@ export class PollarClientService {
   }
 
   public static async syncWithDatabase(): Promise<void> {
+    if (!this.isApiMode()) {
+      return;
+    }
     try {
+      const provider = this.getDataProvider('api');
       const [remoteProjects, remoteVotes] = await Promise.all([
-        DatabaseService.getProjects(),
-        DatabaseService.getVotes()
+        provider.getProjects(),
+        provider.getVotes()
       ]);
       if (remoteProjects && remoteProjects.length > 0) {
         this.saveProjects(remoteProjects);
@@ -144,10 +183,12 @@ export class PollarClientService {
     projects.unshift(created);
     this.saveProjects(projects);
 
-    // Asynchronously record in SQLite database
-    DatabaseService.createProject(created).catch(err => {
-      console.warn('Database create project notice:', err);
-    });
+    // Route write through the backend API when VITE_DATA_MODE=api
+    if (this.isApiMode()) {
+      this.getDataProvider('api').createProject(created).catch(err => {
+        console.warn('Database create project notice:', err);
+      });
+    }
 
     window.dispatchEvent(new Event('pollar_data_changed'));
     return created;
@@ -298,10 +339,12 @@ export class PollarClientService {
 
     this.saveProjects(projects);
 
-    // Asynchronously record vote and update project counts in SQLite database
-    DatabaseService.submitVote(voteRecord).catch(err => {
-      console.warn('Database vote recording notice:', err);
-    });
+    // Route vote write through the backend API when VITE_DATA_MODE=api
+    if (this.isApiMode()) {
+      this.getDataProvider('api').submitVote(voteRecord).catch(err => {
+        console.warn('Database vote recording notice:', err);
+      });
+    }
 
     window.dispatchEvent(new Event('pollar_data_changed'));
 
@@ -341,9 +384,11 @@ export class PollarClientService {
     this.saveProjects(INITIAL_PROJECTS);
     this.savePublicVotes(INITIAL_PUBLIC_VOTES);
     this.setActiveUser(PRESET_USERS[0]);
-    DatabaseService.resetDatabase().catch(err => {
-      console.warn('Database reset notice:', err);
-    });
+    if (this.isApiMode()) {
+      this.getDataProvider('api').reset().catch(err => {
+        console.warn('Database reset notice:', err);
+      });
+    }
     window.dispatchEvent(new Event('pollar_data_changed'));
     window.dispatchEvent(new Event('pollar_auth_changed'));
   }
