@@ -81,3 +81,29 @@ Quick workflow summary for contributors:
 ## 📜 License
 
 MIT License.
+
+## Local Backend Setup
+
+The Dart backend lives in `server.js` and `server/` (HTTP API + SQLite persistence):
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Configure environment variables
+cp .env.example .env
+
+# 3. Start the backend server (default http://localhost:5173)
+npm run server
+
+# 4. Verify health endpoint
+curl http://localhost:5173/api/health
+```
+
+Run backend tests and lint checks locally:
+
+```bash
+npm test
+npm run lint
+npm run security:check
+```

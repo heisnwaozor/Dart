@@ -1,3 +1,4 @@
+import { buildHealthPayload } from './health.js';
 import crypto from 'node:crypto';
 import {
   getAllUsers,
@@ -82,6 +83,11 @@ export async function handleApiRequest(req, res) {
   }
 
   // 1. Status & Health
+  if (pathname === '/api/health' && method === 'GET') {
+    sendJson(res, 200, buildHealthPayload());
+    return true;
+  }
+
   if (pathname === '/api/status' && method === 'GET') {
     const stats = getDatabaseStats();
     sendJson(res, 200, { ok: true, stats });
