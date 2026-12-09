@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { buildVoteMerkleTree, getMerkleProof } from './merkle.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -381,6 +382,27 @@ export async function handleApiRequest(req, res) {
   }
 
   // 4. Votes endpoints
+  // GET /api/audit/merkle-root (or /audit/merkle-root) - Live Merkle root & optional leaf inclusion proof
+  if ((pathname === '/api/audit/merkle-root' || pathname === '/audit/merkle-root') && method === 'GET') {
+    const votes = getAllVotes();
+    const tree = buildVoteMerkleTree(votes);
+    const voteId = url.searchParams.get('voteId');
+    const response = {
+      root: tree.root,
+      leafCount: tree.leafCount,
+      algorithm: tree.algorithm,
+      computedAt: new Date().toISOString(),
+    };
+    if (voteId) {
+      const proof = getMerkleProof(tree, voteId);
+      if (!proof) {
+        return sendJson(res, 404, { error: 'Vote not found in Merkle tree', root: tree.root, leafCount: tree.leafCount });
+      }
+      response.proof = proof;
+    }
+    return sendJson(res, 200, response);
+  }
+
   if (pathname === '/api/votes' && method === 'GET') {
     const votes = getAllVotes();
     sendJson(res, 200, { ok: true, votes });

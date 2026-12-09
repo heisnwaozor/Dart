@@ -1,5 +1,19 @@
 import { PollarUser, Project, PublicVote } from '../types';
 
+export interface MerkleRootResponse {
+  root: string;
+  leafCount: number;
+  algorithm: string;
+  computedAt: string;
+  proof?: {
+    voteId: string;
+    leafHash: string;
+    leafIndex: number;
+    root: string;
+    proof: Array<{ position: 'left' | 'right'; hash: string }>;
+  };
+}
+
 export interface DatabaseStats {
   engine: string;
   status: string;
@@ -184,5 +198,12 @@ export class DatabaseService {
     } catch {
       return null;
     }
+  }
+
+  static async getMerkleRoot(voteId?: string): Promise<MerkleRootResponse> {
+    const query = voteId ? `?voteId=${encodeURIComponent(voteId)}` : '';
+    const res = await fetch(`${API_BASE}/audit/merkle-root${query}`);
+    if (!res.ok) throw new Error('Failed to fetch Merkle root');
+    return res.json();
   }
 }
