@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { getAuditVoteDetail } from './audit-detail.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -429,6 +430,22 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 500, { ok: false, error: err.message });
       return true;
     }
+  }
+
+  // 4b. Single Vote Proof Detail (GET /api/audit/:voteId)
+  if (pathname.startsWith('/api/audit/') && method === 'GET') {
+    const voteId = decodeURIComponent(pathname.replace('/api/audit/', ''));
+    if (!voteId || voteId.includes('/')) {
+      sendJson(res, 404, { ok: false, error: 'Vote proof not found' });
+      return true;
+    }
+    const proof = getAuditVoteDetail(voteId);
+    if (!proof) {
+      sendJson(res, 404, { ok: false, error: `Vote proof '${voteId}' not found` });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, proof });
+    return true;
   }
 
   // 5. Database reset endpoint
