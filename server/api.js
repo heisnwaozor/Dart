@@ -13,6 +13,9 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { createAdminState, handleAdminApiRequest } from './adminAuth.js';
+
+const adminState = createAdminState();
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -41,7 +44,7 @@ function sendJson(res, statusCode, data) {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Token');
   res.end(JSON.stringify(data));
 }
 
@@ -76,9 +79,20 @@ export async function handleApiRequest(req, res) {
     res.statusCode = 204;
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Token');
     res.end();
     return true;
+  }
+
+  // 0. Admin-gated endpoints (/api/admin/*)
+  if (pathname.startsWith('/api/admin')) {
+    return handleAdminApiRequest(req, res, pathname, method, {
+      sendJson,
+      parseBody,
+      getAllUsers,
+      getDatabaseStats,
+      adminState,
+    });
   }
 
   // 1. Status & Health
@@ -400,6 +414,13 @@ export async function handleApiRequest(req, res) {
 
   // Cast vote (requires account and recorded wallet)
   if (pathname === '/api/votes' && method === 'POST') {
+    if (adminState.votingLocked) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'Voting is currently locked by hackathon organizers.'
+      });
+      return true;
+    }
     try {
       const body = await parseBody(req);
       if (!body.projectId || !body.voterWallet || !body.signature) {
