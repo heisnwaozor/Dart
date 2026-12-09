@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
+import { applyPerformanceIndexes } from './leaderboardQuery.js';
 import fs from 'node:fs';
 
 const DB_FILE = path.join(process.cwd(), 'dart.sqlite');
@@ -65,6 +66,7 @@ function initSchema(db) {
     );
   `);
 
+  applyPerformanceIndexes(db);
   seedIfEmpty(db);
 }
 
