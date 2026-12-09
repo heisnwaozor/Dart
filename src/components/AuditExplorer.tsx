@@ -16,18 +16,25 @@ import {
   UserCheck
 } from 'lucide-react';
 import { PublicVote, PollarUser } from '../types';
+import { InlineErrorBanner, LoadingSkeletonGrid } from './ApiStateBanner';
 import { DatabaseService, DatabaseStats } from '../lib/databaseService';
 
 interface AuditExplorerProps {
   votes: PublicVote[];
   currentUser?: PollarUser | null;
   userVote?: PublicVote;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const AuditExplorer: React.FC<AuditExplorerProps> = ({ 
   votes,
   currentUser,
   userVote,
+  isLoading = false,
+  error = null,
+  onRetry,
 }) => {
   const [activeLedger, setActiveLedger] = useState<'votes' | 'users'>('votes');
   const [search, setSearch] = useState('');
@@ -39,9 +46,11 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
   const [dbUsers, setDbUsers] = useState<PollarUser[]>([]);
   const [dbStats, setDbStats] = useState<DatabaseStats | null>(null);
   const [isRefreshingDb, setIsRefreshingDb] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
 
   const fetchDatabaseInfo = async () => {
     setIsRefreshingDb(true);
+    setDbError(null);
     try {
       const [users, stats] = await Promise.all([
         DatabaseService.getUsers(),
@@ -50,7 +59,7 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
       setDbUsers(users);
       setDbStats(stats);
     } catch (err) {
-      console.warn('Database fetch notice:', err);
+      setDbError(err instanceof Error ? err.message : 'Failed to load audit ledger from backend API.');
     } finally {
       setIsRefreshingDb(false);
     }
@@ -133,6 +142,23 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
 
   return (
     <section className="py-20 sm:py-28 lg:py-36 border-b dark:border-white/[0.08] border-slate-200">
+      {(error || dbError) && (
+        <div className="mb-6">
+          <InlineErrorBanner
+            message={dbError || error || 'Failed to load audit data.'}
+            onRetry={() => {
+              fetchDatabaseInfo();
+              onRetry?.();
+            }}
+            retryLabel="Retry audit sync"
+          />
+        </div>
+      )}
+      {(isLoading || isRefreshingDb) && votes.length === 0 && dbUsers.length === 0 && (
+        <div className="mb-6">
+          <LoadingSkeletonGrid variant="rows" count={4} label="Loading audit records..." />
+        </div>
+      )}
       <div className="motion-container">
         
         {/* Ctrl Section Header: Mask reveal and physics easing */}

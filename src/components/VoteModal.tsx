@@ -248,10 +248,7 @@ export const VoteModal: React.FC<VoteModalProps> = ({
               </div>
 
               {errorMsg && (
-                <div className="flex items-center space-x-2 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-500">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  <span>{errorMsg}</span>
-                </div>
+                <InlineErrorBanner message={errorMsg} onRetry={handleSign} retryLabel="Retry vote" />
               )}
             </div>
           ) : step === 'signing' ? (
