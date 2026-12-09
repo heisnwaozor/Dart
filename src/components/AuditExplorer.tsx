@@ -16,7 +16,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { PublicVote, PollarUser } from '../types';
-import { DatabaseService, DatabaseStats } from '../lib/databaseService';
+import { DatabaseService, DatabaseStats, MerkleRootResponse } from '../lib/databaseService';
 
 interface AuditExplorerProps {
   votes: PublicVote[];
@@ -38,17 +38,20 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
   const [copied, setCopied] = useState(false);
   const [dbUsers, setDbUsers] = useState<PollarUser[]>([]);
   const [dbStats, setDbStats] = useState<DatabaseStats | null>(null);
+  const [merkleData, setMerkleData] = useState<MerkleRootResponse | null>(null);
   const [isRefreshingDb, setIsRefreshingDb] = useState(false);
 
   const fetchDatabaseInfo = async () => {
     setIsRefreshingDb(true);
     try {
-      const [users, stats] = await Promise.all([
+      const [users, stats, merkle] = await Promise.all([
         DatabaseService.getUsers(),
-        DatabaseService.getStatus()
+        DatabaseService.getStatus(),
+        DatabaseService.getMerkleRoot().catch(() => null)
       ]);
       setDbUsers(users);
       setDbStats(stats);
+      setMerkleData(merkle);
     } catch (err) {
       console.warn('Database fetch notice:', err);
     } finally {
@@ -134,6 +137,21 @@ export const AuditExplorer: React.FC<AuditExplorerProps> = ({
   return (
     <section className="py-20 sm:py-28 lg:py-36 border-b dark:border-white/[0.08] border-slate-200">
       <div className="motion-container">
+      {merkleData && (
+        <div
+          data-testid="audit-merkle-root"
+          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-xs"
+        >
+          <div className="flex items-center gap-2 font-medium text-emerald-400">
+            <ShieldCheck className="h-4 w-4 shrink-0" />
+            <span>Live Vote Set Merkle Root ({merkleData.leafCount} leaves, {merkleData.algorithm.toUpperCase()})</span>
+          </div>
+          <code className="break-all font-mono text-[11px] text-slate-300">
+            {merkleData.root}
+          </code>
+        </div>
+      )}
+
         
         {/* Ctrl Section Header: Mask reveal and physics easing */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-12 sm:mb-16 pb-8 border-b dark:border-white/[0.08] border-slate-200">
