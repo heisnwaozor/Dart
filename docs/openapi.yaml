@@ -1,0 +1,281 @@
+openapi: 3.1.0
+info:
+  title: Dart Hackathon Platform API
+  version: 1.0.0
+  description: >
+    REST API for the Dart Hackathon Voting & Submission Platform on Stellar (SEP-53).
+    Covers status/health, user registration & authentication, project submissions,
+    cryptographically signed votes, leaderboard rankings, audit trail, and admin reset.
+servers:
+  - url: http://localhost:5173
+    description: Local development server
+  - url: https://dart.vercel.app
+    description: Production deployment
+tags:
+  - name: Health
+  - name: Auth
+  - name: Users
+  - name: Projects
+  - name: Votes
+  - name: Admin
+paths:
+  /api/status:
+    get:
+      tags: [Health]
+      summary: Server and database health statistics
+      responses:
+        '200':
+          description: Database stats returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+                  stats:
+                    type: object
+                    properties:
+                      engine: { type: string, example: "SQLite (node:sqlite)" }
+                      status: { type: string, example: "connected" }
+                      usersCount: { type: integer, example: 3 }
+                      projectsCount: { type: integer, example: 6 }
+                      votesCount: { type: integer, example: 3 }
+  /api/auth/github:
+    post:
+      tags: [Auth]
+      summary: Exchange GitHub OAuth authorization code for user profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+                redirect_uri: { type: string, format: uri }
+      responses:
+        '200':
+          description: Authenticated GitHub user profile
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/auth/send-verification:
+    post:
+      tags: [Auth]
+      summary: Send 6-digit email OTP verification code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+      responses:
+        '200':
+          description: Verification token issued
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/auth/verify-code:
+    post:
+      tags: [Auth]
+      summary: Verify 6-digit email OTP code against HMAC verificationToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code, verificationToken]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, example: "482910" }
+                verificationToken: { type: string }
+      responses:
+        '200':
+          description: Email verified
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register or update a user account and Stellar wallet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+      responses:
+        '201':
+          description: Account recorded
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/users:
+    get:
+      tags: [Users]
+      summary: List all registered users
+      responses:
+        '200':
+          description: Array of users
+    post:
+      tags: [Users]
+      summary: Create or upsert a user record
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+      responses:
+        '201':
+          description: User created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/users/{identifier}:
+    get:
+      tags: [Users]
+      summary: Look up a user by Stellar wallet address or email
+      parameters:
+        - in: path
+          name: identifier
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: User found
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/projects:
+    get:
+      tags: [Projects]
+      summary: List all projects ordered by public votes descending (leaderboard)
+      responses:
+        '200':
+          description: Ranked project list
+    post:
+      tags: [Projects]
+      summary: Submit a new hackathon project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectInput'
+      responses:
+        '201':
+          description: Project created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/projects/{id}:
+    get:
+      tags: [Projects]
+      summary: Get single project details by ID
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Project object
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/votes:
+    get:
+      tags: [Votes]
+      summary: List all SEP-53 signed public votes for audit inspection
+      responses:
+        '200':
+          description: Audit trail of signed votes
+    post:
+      tags: [Votes]
+      summary: Cast or update a SEP-53 signed vote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoteInput'
+      responses:
+        '201':
+          description: Vote recorded
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/votes/my-vote:
+    get:
+      tags: [Votes]
+      summary: Fetch the active vote for a Stellar wallet address
+      parameters:
+        - in: query
+          name: wallet
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Active vote or null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/reset:
+    post:
+      tags: [Admin]
+      summary: Reset database to initial hackathon seed state
+      responses:
+        '200':
+          description: Database reset complete
+components:
+  responses:
+    BadRequest:
+      description: Validation or malformed payload error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [ok, error]
+      properties:
+        ok: { type: boolean, example: false }
+        error: { type: string }
+    UserInput:
+      type: object
+      properties:
+        name: { type: string }
+        email: { type: string, format: email }
+        walletAddress: { type: string }
+        chain: { type: string, default: stellar }
+        provider: { type: string, enum: [google, github, email, wallet] }
+        role: { type: string, enum: [voter, builder, judge, admin] }
+    ProjectInput:
+      type: object
+      required: [name, tagline, description, submittedBy]
+      properties:
+        name: { type: string }
+        tagline: { type: string }
+        description: { type: string }
+        repoUrl: { type: string, format: uri }
+        demoUrl: { type: string, format: uri }
+        submittedBy: { type: string }
+        teamName: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+    VoteInput:
+      type: object
+      required: [projectId, voterWallet, signature]
+      properties:
+        projectId: { type: string }
+        projectName: { type: string }
+        voterWallet: { type: string }
+        signedMessage: { type: string }
+        signature: { type: string }
+        scheme: { type: string, example: sep53 }
