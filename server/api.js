@@ -11,8 +11,12 @@ import {
   getVoteByVoter,
   castVote,
   getDatabaseStats,
-  resetDatabase
+  resetDatabase,
+  getAllHackathons,
+  getHackathonById,
+  saveHackathon
 } from './db.js';
+import { computeHackathonLeaderboard, isVotingWindowOpen } from './hackathon-logic.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -329,8 +333,45 @@ export async function handleApiRequest(req, res) {
   }
 
   // 3. Projects endpoints
+  // GET /api/hackathons - List all hackathons
+  if (pathname === '/api/hackathons' && method === 'GET') {
+    const hackathons = getAllHackathons();
+    return sendJson(res, 200, { hackathons });
+  }
+
+  // POST /api/hackathons - Create a new hackathon event
+  if (pathname === '/api/hackathons' && method === 'POST') {
+    try {
+      const body = await parseBody(req);
+      const hackathon = saveHackathon(body);
+      return sendJson(res, 201, { hackathon });
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
+    }
+  }
+
+  // GET /api/hackathons/:id/leaderboard - Scoped leaderboard for a specific hackathon
+  if (pathname.startsWith('/api/hackathons/') && pathname.endsWith('/leaderboard') && method === 'GET') {
+    const hackathonId = decodeURIComponent(pathname.slice('/api/hackathons/'.length, -'/leaderboard'.length));
+    const hackathon = getHackathonById(hackathonId);
+    if (!hackathon) {
+      return sendJson(res, 404, { error: 'Hackathon not found' });
+    }
+    const leaderboard = computeHackathonLeaderboard(
+      getAllProjects(hackathonId),
+      getAllVotes(hackathonId),
+      hackathonId
+    );
+    return sendJson(res, 200, {
+      hackathon,
+      votingOpen: isVotingWindowOpen(hackathon),
+      leaderboard,
+    });
+  }
+
   if (pathname === '/api/projects' && method === 'GET') {
-    const projects = getAllProjects();
+    const hackathonId = url.searchParams.get('hackathonId') || undefined;
+    const projects = getAllProjects(hackathonId);
     sendJson(res, 200, { ok: true, projects });
     return true;
   }
@@ -382,7 +423,8 @@ export async function handleApiRequest(req, res) {
 
   // 4. Votes endpoints
   if (pathname === '/api/votes' && method === 'GET') {
-    const votes = getAllVotes();
+    const hackathonId = url.searchParams.get('hackathonId') || undefined;
+    const votes = getAllVotes(hackathonId);
     sendJson(res, 200, { ok: true, votes });
     return true;
   }
@@ -393,7 +435,8 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 400, { ok: false, error: 'Query parameter wallet is required' });
       return true;
     }
-    const vote = getVoteByVoter(wallet);
+    const hackathonId = url.searchParams.get('hackathonId') || undefined;
+    const vote = getVoteByVoter(wallet, hackathonId);
     sendJson(res, 200, { ok: true, vote });
     return true;
   }
