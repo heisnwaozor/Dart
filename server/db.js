@@ -1,3 +1,4 @@
+import { applyInitialSchema } from './schema.js';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -15,56 +16,7 @@ export function getDatabase() {
 }
 
 function initSchema(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT,
-      avatar TEXT,
-      wallet_address TEXT UNIQUE NOT NULL,
-      chain TEXT DEFAULT 'stellar',
-      provider TEXT NOT NULL,
-      role TEXT DEFAULT 'voter',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS projects (
-      id TEXT PRIMARY KEY,
-      hackathon_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      tagline TEXT NOT NULL,
-      description TEXT NOT NULL,
-      long_description TEXT,
-      repo_url TEXT NOT NULL,
-      demo_url TEXT NOT NULL,
-      video_url TEXT,
-      contract_address TEXT,
-      team_name TEXT NOT NULL,
-      team_avatar TEXT,
-      submitted_by TEXT NOT NULL,
-      cover_image TEXT NOT NULL,
-      tags TEXT NOT NULL,
-      submitted_at TEXT NOT NULL,
-      public_votes_count INTEGER DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS votes (
-      id TEXT PRIMARY KEY,
-      project_id TEXT NOT NULL,
-      project_name TEXT NOT NULL,
-      voter_wallet TEXT UNIQUE NOT NULL,
-      voter_name TEXT NOT NULL,
-      voter_avatar TEXT,
-      voter_provider TEXT NOT NULL,
-      score INTEGER DEFAULT 1,
-      signed_message TEXT NOT NULL,
-      signature TEXT NOT NULL,
-      scheme TEXT NOT NULL,
-      tx_hash TEXT NOT NULL,
-      voted_at TEXT NOT NULL
-    );
-  `);
-
+  applyInitialSchema(db);
   seedIfEmpty(db);
 }
 
