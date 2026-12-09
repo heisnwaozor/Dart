@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { resolveProjectDetail } from './project-detail.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -335,14 +336,12 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  if (pathname.startsWith('/api/projects/') && method === 'GET') {
-    const id = pathname.replace('/api/projects/', '');
-    const project = getProjectById(id);
-    if (!project) {
-      sendJson(res, 404, { ok: false, error: 'Project not found' });
-      return true;
-    }
-    sendJson(res, 200, { ok: true, project });
+  if ((pathname.startsWith('/api/projects/') || pathname.startsWith('/projects/')) && method === 'GET') {
+    const id = pathname.startsWith('/api/projects/')
+      ? pathname.slice('/api/projects/'.length)
+      : pathname.slice('/projects/'.length);
+    const result = resolveProjectDetail(id, getProjectById, getAllVotes);
+    sendJson(res, result.statusCode, result.body);
     return true;
   }
 
