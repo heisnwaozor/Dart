@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { handleAuditExportRequest } from './auditExport.js';
+import { AUDIT_EXPORT_SCHEMA_VERSION, buildVerifiedVotesExport } from './auditExport.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -424,6 +426,38 @@ export async function handleApiRequest(req, res) {
 
       const vote = castVote(body);
       sendJson(res, 201, { ok: true, message: 'Vote cryptographically recorded in database', vote });
+      return true;
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+      return true;
+    }
+  }
+
+  // 4b. Audit verified votes JSON export (GET /audit/export & /api/audit/export)
+  if ((pathname === '/audit/export' || pathname === '/api/audit/export') && method === 'GET') {
+    try {
+      const votes = getAllVotes();
+      const payload = buildVerifiedVotesExport(votes);
+      const dateStamp = payload.exportedAt.slice(0, 10);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="dart-verified-votes-${dateStamp}.json"`);
+      res.setHeader('X-Audit-Schema-Version', AUDIT_EXPORT_SCHEMA_VERSION);
+      res.setHeader('X-Merkle-Root', payload.merkle.root);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.end(JSON.stringify(payload, null, 2));
+      return true;
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+      return true;
+    }
+  }
+
+  // 4b. Audit verified votes JSON export (GET /audit/export & /api/audit/export)
+  if ((pathname === '/audit/export' || pathname === '/api/audit/export') && method === 'GET') {
+    try {
+      handleAuditExportRequest(res, getAllVotes);
       return true;
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err.message });
