@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { applyProjectUpdate } from './project-update.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -40,7 +41,7 @@ function sendJson(res, statusCode, data) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS, PUT, DELETE');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.end(JSON.stringify(data));
 }
@@ -75,7 +76,7 @@ export async function handleApiRequest(req, res) {
   if (method === 'OPTIONS') {
     res.statusCode = 204;
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS, PUT, DELETE');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.end();
     return true;
@@ -344,6 +345,25 @@ export async function handleApiRequest(req, res) {
     }
     sendJson(res, 200, { ok: true, project });
     return true;
+  }
+
+  // Update own project before deadline (PATCH /api/projects/:id or PATCH /projects/:id)
+  if ((pathname.startsWith('/api/projects/') || pathname.startsWith('/projects/')) && method === 'PATCH') {
+    try {
+      const id = pathname.startsWith('/api/projects/')
+        ? pathname.slice('/api/projects/'.length)
+        : pathname.slice('/projects/'.length);
+      const body = await parseBody(req);
+      const result = applyProjectUpdate(decodeURIComponent(id), body, req.headers, {
+        findProjectById: getProjectById,
+        persistProject: saveProject
+      });
+      sendJson(res, result.statusCode, result.body);
+      return true;
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err.message });
+      return true;
+    }
   }
 
   // Submit project (requires account)
