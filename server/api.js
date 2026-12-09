@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { verifyMultiChainSignature } from './signature-router.js';
 import {
   getAllUsers,
   getUserByWallet,
@@ -399,6 +400,23 @@ export async function handleApiRequest(req, res) {
   }
 
   // Cast vote (requires account and recorded wallet)
+  // POST /api/votes/verify-signature - Chain-agnostic (Stellar SEP-53 / Solana Ed25519) verification router
+  if (pathname === '/api/votes/verify-signature' && method === 'POST') {
+    try {
+      const body = await parseBody(req);
+      const result = verifyMultiChainSignature({
+        chain: body.chain || 'stellar',
+        scheme: body.scheme,
+        publicKey: body.publicKey || body.voterWallet || body.signerAddress,
+        message: body.message || body.signedMessage,
+        signature: body.signature,
+      });
+      return sendJson(res, result.valid ? 200 : 400, result);
+    } catch (err) {
+      return sendJson(res, 400, { valid: false, reason: err.message || 'Invalid verification payload' });
+    }
+  }
+
   if (pathname === '/api/votes' && method === 'POST') {
     try {
       const body = await parseBody(req);
