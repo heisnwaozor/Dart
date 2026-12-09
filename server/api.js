@@ -13,6 +13,7 @@ import {
   getDatabaseStats,
   resetDatabase
 } from './db.js';
+import { buildLeaderboard } from './leaderboard.js';
 
 const VERIFICATION_SECRET = process.env.SESSION_SECRET || 'dart-verification-secret-2026';
 
@@ -429,6 +430,13 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 500, { ok: false, error: err.message });
       return true;
     }
+  }
+
+  // 4b. Leaderboard endpoint (GET /api/leaderboard & GET /leaderboard)
+  if ((pathname === '/api/leaderboard' || pathname === '/leaderboard') && method === 'GET') {
+    const { totalVotes, leaderboard } = buildLeaderboard(getAllProjects(), getAllVotes());
+    sendJson(res, 200, { ok: true, totalVotes, leaderboard });
+    return true;
   }
 
   // 5. Database reset endpoint
